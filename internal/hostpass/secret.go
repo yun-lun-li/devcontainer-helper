@@ -83,7 +83,7 @@ func readTokenUsing(ctx context.Context, entry, executable string, env []string,
 	return token, nil
 }
 
-func ensureToken(ctx context.Context, entry string, stdin io.Reader, stdout, stderr io.Writer) error {
+func ensureTokenStored(ctx context.Context, entry string, stdin io.Reader, stdout, stderr io.Writer) error {
 	root, err := passwordStoreDirectory()
 	if err != nil {
 		return err
@@ -99,6 +99,13 @@ func ensureToken(ctx context.Context, entry string, stdin io.Reader, stdout, std
 	} else if err != nil {
 		return fmt.Errorf("inspect pass entry: %w", err)
 	}
-	_, err = readToken(ctx, entry)
+	return nil
+}
+
+func ensureToken(ctx context.Context, entry string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if err := ensureTokenStored(ctx, entry, stdin, stdout, stderr); err != nil {
+		return err
+	}
+	_, err := readToken(ctx, entry)
 	return err
 }

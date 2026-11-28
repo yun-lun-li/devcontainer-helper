@@ -36,7 +36,7 @@ func Prepare(ctx context.Context, project, entry string, stdin io.Reader, stdout
 	if running && identity != entryIdentity(entry) {
 		return fmt.Errorf("another pass entry is active; run dch host-pass stop --project PATH before changing entries")
 	}
-	if err := ensureToken(ctx, entry, stdin, stdout, stderr); err != nil {
+	if err := ensureTokenStored(ctx, entry, stdin, stdout, stderr); err != nil {
 		return err
 	}
 	if running {
