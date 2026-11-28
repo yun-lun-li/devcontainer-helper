@@ -2,6 +2,8 @@ package common
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,5 +74,109 @@ func TestEditLocalFeatureRejectsInvalidConfiguration(t *testing.T) {
 		if _, err := editLocalFeature([]byte(original), "managed", map[string]any{}); err == nil {
 			t.Fatalf("accepted %s", original)
 		}
+	}
+}
+
+func TestEditLocalFeaturePrettyFormatting(t *testing.T) {
+	for _, original := range []string{"{}\n", "{\n  \"features\": {}\n}\n", "{\n  \"features\": {\n    \"managed\": {}\n  }\n}\n"} {
+		data, err := editLocalFeature([]byte(original), "managed", map[string]any{"passEntry": "project/token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "{\n  \"features\": {\n    \"managed\": {\n      \"passEntry\": \"project/token\"\n    }\n  }\n}\n"
+		if string(data) != want {
+			t.Fatalf("unexpected formatting:\n%s\nwant:\n%s", data, want)
+		}
+	}
+}
+
+func TestEditLocalFeatureRetainsIndentation(t *testing.T) {
+	for _, indent := range []string{"  ", "    ", "\t"} {
+		original := "{\n  // keep root\n  \"name\": \"demo\",\n  \"features\": {\n    // keep feature\n    \"other\": {}\n  }\n}\n"
+		want := "{\n  // keep root\n  \"name\": \"demo\",\n  \"features\": {\n    \"managed\": {\n      \"passEntry\": \"project/token\"\n    },\n    // keep feature\n    \"other\": {}\n  }\n}\n"
+		original = strings.ReplaceAll(original, "  ", indent)
+		want = strings.ReplaceAll(want, "  ", indent)
+		data := []byte(original)
+		for range 2 {
+			updated, err := editLocalFeature(data, "managed", map[string]any{"passEntry": "project/token"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(updated) != want {
+				t.Fatalf("indent %q: got:\n%s\nwant:\n%s", indent, updated, want)
+			}
+			data = updated
+		}
+	}
+}
+
+func TestSetLocalFeatureWritesPrettyJSON(t *testing.T) {
+	project := t.TempDir()
+	dir := filepath.Join(project, ".devcontainer")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "devcontainer.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetLocalFeature(project, "managed", map[string]any{"passEntry": "project/token"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "devcontainer.local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"features\": {\n    \"managed\": {\n      \"passEntry\": \"project/token\"\n    }\n  }\n}\n"
+	if string(data) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+func TestEditLocalFeatureFormatsWholeFileAndCleansRemovedLines(t *testing.T) {
+	original := "{\n\t\"features\": {\n\t\t\"./.dch/features/agy\": {},\n\t\t\"./.dch/features/codex-cli\": {},\n\t\t\n\t\t\n\t  \n\t  \"./.dch/features/github-cli\": {\"passEntry\":\"dch/github/pat\"}\n\t  \n\t\t\n\t},\n\t\"mounts\": [\n\t]\n}\n"
+	data, err := editLocalFeature([]byte(original), "./.dch/features/codex-cli", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n\t\"features\": {\n\t\t\"./.dch/features/agy\": {},\n\t\t\"./.dch/features/github-cli\": {\n\t\t\t\"passEntry\": \"dch/github/pat\"\n\t\t}\n\t},\n\t\"mounts\": []\n}\n"
+	if string(data) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", data, want)
+	}
+	// Toggling on and off repeatedly must not accumulate blank lines.
+	for range 3 {
+		data, err = editLocalFeature(data, "./.dch/features/claude-cli", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err = editLocalFeature(data, "./.dch/features/claude-cli", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if string(data) != want {
+		t.Fatalf("after repeated toggles:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+func TestEditLocalFeatureFormatsMinifiedAndPreservesInlineComments(t *testing.T) {
+	original := "{\n  // header comment\n  \"name\": \"demo\", // inline name\n  \"features\": {\n    \"other\": {\"nested\":{\"a\":1,\"b\":[true,false,null]}}\n  },\n  \"mounts\": [\n    {\"source\":\"a\",\"target\":\"/b\",\"type\":\"bind\"}\n  ]\n}\n"
+	data, err := editLocalFeature([]byte(original), "managed", map[string]any{"passEntry": "a&b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  // header comment\n  \"name\": \"demo\", // inline name\n  \"features\": {\n    \"managed\": {\n      \"passEntry\": \"a&b\"\n    },\n    \"other\": {\n      \"nested\": {\n        \"a\": 1,\n        \"b\": [\n          true,\n          false,\n          null\n        ]\n      }\n    }\n  },\n  \"mounts\": [\n    {\n      \"source\": \"a\",\n      \"target\": \"/b\",\n      \"type\": \"bind\"\n    }\n  ]\n}\n"
+	if string(data) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+func TestEditLocalFeatureRemoveMissingFeatureWithoutFeaturesKey(t *testing.T) {
+	data, err := editLocalFeature([]byte(`{"mounts":[]}`), "managed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"mounts\": []\n}\n"
+	if string(data) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", data, want)
 	}
 }

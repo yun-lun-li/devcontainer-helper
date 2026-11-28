@@ -76,7 +76,7 @@ func TestCLIFeaturesPreserveOtherSettingsAndOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, retained := range []string{"// keep comment", `"other":{}`, `"codexVersion":"rust-v0.1.0"`, `"remoteUser":"developer"`} {
+	for _, retained := range []string{"// keep comment", `"other": {}`, `"codexVersion": "rust-v0.1.0"`, `"remoteUser": "developer"`} {
 		if !strings.Contains(string(data), retained) {
 			t.Fatalf("lost %q: %s", retained, data)
 		}
