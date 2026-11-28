@@ -2,6 +2,7 @@ package console
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -13,46 +14,74 @@ import (
 var logANSISequence = regexp.MustCompile("\\x1b\\[[0-?]*[ -/]*[@-~]")
 
 type liveLogWriter struct {
-	mu    sync.Mutex
-	title string
-	text  strings.Builder
-	rows  int
-	width int
+	mu      sync.Mutex
+	title   string
+	text    strings.Builder
+	rows    int
+	width   int
+	compact *compactBuildLog
 }
 
 func (w *liveLogWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, _ = w.text.Write(p)
-	renderLogBox(w.title, w.text.String(), 0, true, w.rows, w.width)
+	if w.compact != nil {
+		w.compact.Write(p)
+	} else {
+		_, _ = w.text.Write(p)
+	}
+	if screenActive || w.compact == nil {
+		renderLogBox(w.title, w.output(), 0, true, w.rows, w.width)
+	}
 	return len(p), nil
 }
 
 func (w *liveLogWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.output()
+}
+
+func (w *liveLogWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.compact != nil {
+		w.compact.Flush()
+	}
+}
+
+func (w *liveLogWriter) output() string {
+	if w.compact != nil {
+		return w.compact.String()
+	}
 	return w.text.String()
 }
 
 // runDevcontainerWithLogs streams build output into a bounded, bordered viewport.
-func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()) error {
+func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func(), before func(io.Writer) error) error {
 	rows, width, _ := terminalSize()
-	writer := &liveLogWriter{title: title, rows: rows, width: width}
+	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}}
 	_, _ = writer.Write([]byte(command))
-	cmd.Stdout = writer
-	cmd.Stderr = writer
-	if err := cmd.Start(); err != nil {
-		if onExit != nil {
-			onExit()
-		}
-		return err
-	}
-	err := cmd.Wait()
-	if onExit != nil {
-		onExit()
-	}
+	err := runLoggedCommand(cmd, writer, onExit, before)
+	writer.Flush()
 	showLogs(title, []byte(writer.String()))
 	return err
+}
+
+func runLoggedCommand(cmd *exec.Cmd, writer *liveLogWriter, onExit func(), before func(io.Writer) error) error {
+	if onExit != nil {
+		defer onExit()
+	}
+	if before != nil {
+		if err := before(writer); err != nil {
+			return err
+		}
+		// Hooks may finish without a newline; keep the CLI's first stage separate.
+		writer.Flush()
+	}
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	return cmd.Run()
 }
 
 // showLogs keeps the application bar fixed and scrolls only the bordered log box.
