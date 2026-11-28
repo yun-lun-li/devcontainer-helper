@@ -1,11 +1,8 @@
 {
   "id": "github-cli",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "GitHub CLI with host pass",
   "description": "Use a GitHub PAT stored in host pass through a project-specific socket.",
-  "dependsOn": {
-    "ghcr.io/devcontainers/features/github-cli:1": {}
-  },
   "options": {
     "passEntry": {
       "type": "string",

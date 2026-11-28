@@ -113,8 +113,10 @@ Do not put secrets in Feature options.
 
 ### GitHub CLI with a PAT in host pass
 
-The local Feature at `.devcontainer/features/github-cli` depends on the official
-GitHub CLI Feature. It installs a `gh` wrapper and an HTTPS Git credential helper.
+The local Feature at `.devcontainer/features/github-cli` reuses an existing `gh`
+or installs GitHub CLI using `apk`, `apt-get`, `dnf`, or `yum`. The configured
+package repositories must provide `github-cli` (Alpine) or `gh` (other systems).
+It installs a `gh` wrapper and an HTTPS Git credential helper.
 A single detached dch process per host user serves all registered projects. Each
 project has its own Unix socket bound to exactly one configured `pass` entry. The
 container cannot select a different entry in its requests. The password store and GPG keys stay on the

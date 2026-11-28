@@ -1,7 +1,11 @@
 # GitHub CLI with host pass
 
-This Feature installs the official GitHub CLI dependency and connects `gh` and
+This Feature installs GitHub CLI using the container's package manager and connects `gh` and
 HTTPS Git operations on github.com to a PAT held in **host** pass.
+An existing `gh` installation is reused. Package installation supports Alpine
+(`apk`, package `github-cli`), Debian/Ubuntu (`apt-get`, package `gh`), and
+systems with `dnf` or `yum` (package `gh`). The configured repositories must
+provide that package; otherwise install `gh` in the image before using this Feature.
 
 Use dch Start/Build to run `customizations.dch.initializeCommand`. Other tools do
 not run this host extension automatically. See the repository README's

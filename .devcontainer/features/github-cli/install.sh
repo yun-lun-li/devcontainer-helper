@@ -10,6 +10,23 @@ if ! command -v git >/dev/null 2>&1; then
     exit 1
 fi
 
+if ! command -v gh >/dev/null 2>&1; then
+    if command -v apk >/dev/null 2>&1; then
+        apk add --no-cache github-cli
+    elif command -v apt-get >/dev/null 2>&1; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update
+        apt-get install -y --no-install-recommends gh
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y gh
+    elif command -v yum >/dev/null 2>&1; then
+        yum install -y gh
+    else
+        echo 'Install gh in the container image; supported package managers are apk, apt-get, dnf, and yum.' >&2
+        exit 1
+    fi
+fi
+
 install -d /usr/local/lib/dch-github-auth /usr/local/bin
 install -m 0755 gh-wrapper.sh /usr/local/lib/dch-github-auth/gh
 install -m 0755 credential-helper.sh /usr/local/bin/git-credential-dch-pass
@@ -22,7 +39,7 @@ case "$real_gh" in
         fi
         ;;
     '')
-        echo 'The GitHub CLI dependency did not install gh.' >&2
+        echo 'The GitHub CLI installation did not provide gh.' >&2
         exit 1
         ;;
     *)
