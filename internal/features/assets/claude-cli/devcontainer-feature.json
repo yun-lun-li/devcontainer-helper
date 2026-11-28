@@ -1,0 +1,30 @@
+{
+  "customizations": {
+    "dch": {
+      "initializeCommand": "sh \"$DCH_FEATURE_DIR/initialize.sh\""
+    }
+  },
+  "description": "Install Claude Code using its official native installer",
+  "id": "claude-cli",
+  "mounts": [
+    {
+      "source": "${localEnv:HOME}/.claude",
+      "target": "/mnt/dch/user-state/.claude",
+      "type": "bind"
+    },
+    {
+      "source": "${localEnv:HOME}/.claude.json",
+      "target": "/mnt/dch/user-state/.claude.json",
+      "type": "bind"
+    }
+  ],
+  "name": "Claude Code",
+  "options": {
+    "version": {
+      "default": "latest",
+      "description": "Claude Code release version or channel (latest or stable)",
+      "type": "string"
+    }
+  },
+  "version": "1.1.0"
+}

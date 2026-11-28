@@ -94,7 +94,7 @@ func prepareGitHubPackageManager(t *testing.T, bin, manager string) {
 
 func readGitHubFeatureFile(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", ".devcontainer", "features", "github-cli", name))
+	data, err := os.ReadFile(filepath.Join("assets", "github-cli", name))
 	if err != nil {
 		t.Fatal(err)
 	}

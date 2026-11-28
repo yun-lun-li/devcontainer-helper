@@ -21,18 +21,20 @@ func projectFeatures(p Project) error {
 		if err != nil {
 			return err
 		}
-		label := "GitHub CLI with host pass"
-		if enabled {
-			label += "  (" + entry + ")"
+		label := githubFeatureLabel(enabled, entry)
+		clis := features.SupportedCLIs()
+		labels, checked, err := cliFeatureChoices(p.Path, clis, label, enabled)
+		if err != nil {
+			return err
 		}
-		_, err = chooseCheckboxes(p.Name+" / Features", []string{label}, []bool{enabled})
+		selected, err := chooseCheckboxes(p.Name+" / Features", labels, checked)
 		if errors.Is(err, errCancelled) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := toggleGitHubCLI(p, enabled, entry); err != nil {
+		if err := applyFeatureChoice(p, clis, checked, selected, entry); err != nil {
 			if errors.Is(err, errCancelled) {
 				continue
 			}
@@ -40,6 +42,40 @@ func projectFeatures(p Project) error {
 		}
 		screenNotice("Features", "Saved devcontainer.local.json. Use Build to apply the change.\nKeep devcontainer.local.json and .devcontainer/.dch/ out of version control.")
 	}
+}
+
+func githubFeatureLabel(enabled bool, entry string) string {
+	label := "GitHub CLI with host pass"
+	if enabled {
+		label += "  (" + entry + ")"
+	}
+	return label
+}
+
+func cliFeatureChoices(project string, clis []features.CLI, githubLabel string, githubEnabled bool) ([]string, []bool, error) {
+	labels, checked := []string{githubLabel}, []bool{githubEnabled}
+	for _, cli := range clis {
+		enabled, err := cli.Enabled(project)
+		if err != nil {
+			return nil, nil, err
+		}
+		labels = append(labels, cli.Name)
+		checked = append(checked, enabled)
+	}
+	return labels, checked, nil
+}
+
+func applyFeatureChoice(p Project, clis []features.CLI, checked, selected []bool, entry string) error {
+	for i, enabled := range selected {
+		if enabled == checked[i] {
+			continue
+		}
+		if i == 0 {
+			return toggleGitHubCLI(p, checked[0], entry)
+		}
+		return clis[i-1].SetEnabled(p.Path, enabled)
+	}
+	return nil
 }
 
 func toggleGitHubCLI(p Project, enabled bool, entry string) error {

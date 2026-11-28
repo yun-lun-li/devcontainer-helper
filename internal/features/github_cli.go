@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	featureassets "dch/.devcontainer/features"
 	"dch/internal/common"
 	"dch/internal/hostpass"
 )
@@ -57,12 +56,12 @@ func EnableGitHubCLI(project, entry string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	files, err := featureassets.GitHubCLI.ReadDir("github-cli")
+	files, err := bundledFeatures.ReadDir("assets/github-cli")
 	if err != nil {
 		return err
 	}
 	for _, file := range files {
-		data, err := featureassets.GitHubCLI.ReadFile("github-cli/" + file.Name())
+		data, err := bundledFeatures.ReadFile("assets/github-cli/" + file.Name())
 		if err != nil {
 			return err
 		}

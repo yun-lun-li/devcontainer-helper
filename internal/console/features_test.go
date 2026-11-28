@@ -44,6 +44,25 @@ func TestProjectUpAbortsWhenFeatureInitializationFails(t *testing.T) {
 	}
 }
 
+func TestProjectUpRefreshesManagedCLIsBeforeHostHooks(t *testing.T) {
+	project := installFeatureProject(t, `test -f "$DCH_WORKSPACE_FOLDER/.devcontainer/.dch/features/codex-cli/initialize.sh"`)
+	path := filepath.Join(project.Path, ".devcontainer", "devcontainer.local.json")
+	config := `{"features":{"./.dch/features/codex-cli":{"codexVersion":"rust-v0.1.0"}}}`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := invokeProjectDevcontainer(project, "up", "--workspace-folder", project.Path); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != config {
+		t.Fatalf("refresh changed Feature options: %s", data)
+	}
+}
+
 func installFeatureProject(t *testing.T, hook string) Project {
 	t.Helper()
 	project := t.TempDir()

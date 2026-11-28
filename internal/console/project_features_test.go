@@ -2,6 +2,7 @@ package console
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,6 +32,40 @@ func TestProjectFeaturesMenuEnablesAndDisables(t *testing.T) {
 	if !strings.Contains(output, "Use Build to apply") {
 		t.Fatalf("missing rebuild notice: %s", output)
 	}
+}
+
+func TestProjectFeaturesMenuTogglesCodingCLIs(t *testing.T) {
+	for i, cli := range features.SupportedCLIs() {
+		t.Run(cli.ID, func(t *testing.T) {
+			testCodingCLIMenu(t, cli, i+2)
+		})
+	}
+}
+
+func testCodingCLIMenu(t *testing.T, cli features.CLI, number int) {
+	t.Helper()
+	project := newFeatureMenuProject(t)
+	answers := fmt.Sprintf("%d\nq\n", number)
+	output, err := runFeatureMenu(t, project, answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "[x] "+cli.Name) {
+		t.Fatalf("missing enabled status: %s", output)
+	}
+	t.Log(output)
+	output, err = runFeatureMenu(t, project, answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "[ ] "+cli.Name) {
+		t.Fatalf("missing disabled status: %s", output)
+	}
+	enabled, err := cli.Enabled(project.Path)
+	if err != nil || enabled {
+		t.Fatalf("Feature still enabled: %v, %v", enabled, err)
+	}
+	assertMenuFeatureEnabled(t, project, false)
 }
 
 func installFeatureSetupTools(t *testing.T, project Project) {
