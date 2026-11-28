@@ -10,64 +10,35 @@ import (
 )
 
 func TestCompactBuildLogStagesAndFeatureSummary(t *testing.T) {
-	input := `[2026-11-28T10:55:45.398Z] #21 [target 6/6] RUN install feature
-#20 [target 5/6] RUN echo ordinary
-#20 0.120 ordinary command output
-#20 0.121
-#21 0.744 ===========================================================================
-#21 0.744 Feature       : GitHub CLI with host pass
-#21 0.744 Description   : Use a GitHub PAT stored in host pass.
-#21 0.744 Id            : Unknown
-#21 0.744 Version       : 1.0.1
-#21 0.744 Documentation :
-#21 0.744 Options       :
-#21 0.744     PASSENTRY="dch/github/pat"
-#21 0.744 ===========================================================================
-#21 0.800 Get:1 http://example.test packages
-#21 0.900 The following NEW packages will be installed:
-#21 0.900   gh libexample
-#21 0.901   another-package
-#21 0.902 0 upgraded, 3 newly installed
-#21 0.903 Selecting previously unselected package gh.
-#21 0.904 Unpacking gh...
-#21 DONE 1.0s
-`
+	input := "[2026-11-28T14:36:43.143Z] @devcontainers/cli 0.89.0\n" +
+		"#0 building with default instance\n#1 [internal] load metadata\n#1 DONE 0.0s\n" +
+		"#5 [base 1/5] FROM golang\n#5 DONE 0.0s\n#10 [target 2/6] COPY features\n#10 CACHED\n" +
+		"#20 [target 5/6] RUN install\n#20 0.231 ====\n#20 0.231 Feature       : OpenAI Codex CLI\n" +
+		"#20 0.231 Id            : Unknown\n#20 0.231 Options       :\n#20 0.231     CODEXVERSION=\"latest\"\n#20 0.231 ====\n" +
+		"#20 1.525 (1/3) Installing libintl\n#20 DONE 17.2s\n"
 	var log compactBuildLog
-	// Writes can split timestamps, headers, package names, and UTF-8 sequences.
+	// Writes can split timestamps, headers, and line endings.
 	for offset := 0; offset < len(input); offset += 7 {
 		log.Write([]byte(input[offset:min(offset+7, len(input))]))
 	}
 	log.Flush()
 	output := log.String()
 	requireLogContains(t, output, []string{
-		"#21 [target 6/6] RUN install feature", "#20 [target 5/6] RUN echo ordinary",
-		"====================== GitHub CLI with host pass", "Description   : Use a GitHub PAT",
-		"Version       : 1.0.1", "Documentation :", "    PASSENTRY=", "Dependencies  :\n    - gh\n    - libexample\n    - another-package", "#21 DONE 1.0s",
+		"[2026-11-28T14:36:43.143Z] @devcontainers/cli 0.89.0",
+		"[base 1/5] (DONE 0.0s) FROM golang", "[target 2/6] (CACHED) COPY features",
+		"[target 5/6]\n===========================================================================\nFeature       : OpenAI Codex CLI\nId            : Unknown\nOptions       :\n    CODEXVERSION=\"latest\"\n====",
 	})
-	requireLogOmits(t, output, []string{"ordinary command output", "Id ", "Get:1", "Unpacking", "newly installed", "[2026-", "#21 0."})
-	if strings.Count(output, "    - gh\n") != 1 {
-		t.Fatalf("duplicate dependency: %s", output)
-	}
+	requireLogOmits(t, output, []string{"#0", "#1", "#20", "Installing libintl", "RUN install", "Dependencies"})
 }
 
 func TestCompactBuildLogInterleavedFeaturesAndErrors(t *testing.T) {
 	var log compactBuildLog
-	log.Write([]byte("#1 0.1 Feature : First\n#2 0.1 Feature : Second\n#1 0.2 ====\n#2 0.2 ====\n#1 0.3 (1/2) Installing curl (8.0)\n#2 0.3 Selecting previously unselected package git.\n#1 0.4 E: Unable to locate package missing\n#2 ERROR: installation failed\n#3 CACHED"))
-	log.Flush()
+	log.Write([]byte("#1 [target 1/2] RUN first\n#2 [target 2/2] RUN second\n#1 0.1 Feature : First\n#2 0.1 Feature : Second\n#1 0.2 ====\n#2 0.2 ====\n#1 0.3 hidden\n#1 0.4 E: Unable to locate package\n#2 ERROR: installation failed\n"))
 	output := log.String()
-	requireLogContains(t, output, []string{
-		"First ======================\nFeature : First\nDependencies  :\n    - curl\n",
-		"Second ======================\nFeature : Second\nDependencies  :\n    - git\n",
-		"#1 E: Unable to locate package missing", "#2 ERROR: installation failed", "#3 CACHED",
-	})
-}
-
-func TestCompactBuildLogRPMPackages(t *testing.T) {
-	var log compactBuildLog
-	log.Write([]byte("#1 0.1 Feature : GitHub CLI\n#1 0.2 ====\n#1 0.3 Installing:\n#1 0.3  gh x86_64 2.0 github-cli 10 M\n#1 0.3 Installing dependencies:\n#1 0.3  git x86_64 2.0 base 5 M\n#1 0.3 \n#1 0.4 Transaction Summary\n#1 0.4 Installing package progress chatter\n"))
-	output := log.String()
-	requireLogContains(t, output, []string{"Dependencies  :\n    - gh\n    - git\n"})
-	requireLogOmits(t, output, []string{"Transaction Summary", "progress chatter"})
+	requireLogContains(t, output, []string{"[target 1/2]\n", "Feature : First\n====", "[target 2/2]\n", "Feature : Second\n====", "E: Unable to locate package", "ERROR: installation failed"})
+	requireLogOmits(t, output, []string{"hidden", "#1", "#2"})
+	log.failed = true
+	requireLogContains(t, log.String(), []string{"hidden"})
 }
 
 func TestCompactBuildLogSplitLineEndings(t *testing.T) {
@@ -76,7 +47,7 @@ func TestCompactBuildLogSplitLineEndings(t *testing.T) {
 		log.Write([]byte(chunk))
 	}
 	log.Flush()
-	if got, want := log.String(), "#1 [stage 1/1] RUN test\n#1 DONE\n"; got != want {
+	if got, want := log.String(), "[stage 1/1] (DONE) RUN test\n"; got != want {
 		t.Fatalf("log = %q, want %q", got, want)
 	}
 }
@@ -103,10 +74,8 @@ func TestDevcontainerLogsCombineInitializationAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireLogContains(t, string(output), []string{"$ devcontainer up", "Initialize Feature configuration", "host requirements ready"})
-	if strings.Count(string(output), "Initialize Feature configuration") != 1 {
-		t.Fatalf("initialization shown more than once: %s", output)
-	}
+	requireLogContains(t, string(output), []string{"$ devcontainer up"})
+	requireLogOmits(t, string(output), []string{"Initialize Feature configuration", "host requirements ready", "Full log:"})
 }
 
 func TestDevcontainerLogsShowInitializationFailure(t *testing.T) {
@@ -160,7 +129,7 @@ func TestCompactBuildLogOmitsBlankLines(t *testing.T) {
 	var log compactBuildLog
 	log.Write([]byte("\n \t\n\x1b[0m\n[2026-11-28T10:55:45Z] \n#1 [stage 1/1] RUN test\n\n#1 0.1 \n#1 DONE\n"))
 	log.Flush()
-	if got, want := log.String(), "#1 [stage 1/1] RUN test\n#1 DONE\n"; got != want {
+	if got, want := log.String(), "[stage 1/1] (DONE) RUN test\n"; got != want {
 		t.Fatalf("log = %q, want %q", got, want)
 	}
 }

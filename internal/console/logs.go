@@ -1,6 +1,7 @@
 package console
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,21 @@ import (
 
 var logANSISequence = regexp.MustCompile("\\x1b\\[[0-?]*[ -/]*[@-~]")
 
+type logBuffer struct {
+	buffer bytes.Buffer
+	mu     sync.Mutex
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *logBuffer) Bytes() []byte {
+	return b.buffer.Bytes()
+}
+
 type liveLogWriter struct {
 	mu      sync.Mutex
 	title   string
@@ -21,7 +37,7 @@ type liveLogWriter struct {
 	rows    int
 	width   int
 	compact *compactBuildLog
-	raw     *os.File
+	raw     *logBuffer
 }
 
 func (w *liveLogWriter) Write(p []byte) (int, error) {
@@ -69,31 +85,37 @@ func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()
 	if onExit != nil {
 		defer onExit()
 	}
-	file, err := os.CreateTemp("", "dch-devcontainer-*.log")
-	if err != nil {
-		return fmt.Errorf("create devcontainer log: %w", err)
-	}
-	defer file.Close()
 	rows, width, _ := terminalSize()
-	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}, raw: file}
-	_, err = fmt.Fprintf(writer, "%sFull log: %s\n\n", command, file.Name())
-	if err == nil {
-		err = runLoggedCommand(cmd, writer, nil, before)
-	}
+	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}, raw: &logBuffer{}}
+	_, _ = fmt.Fprint(writer, command)
+	err := runLoggedCommand(cmd, writer, nil, before)
 	writer.Flush()
 	if err != nil {
 		writer.compact.failed = true
-		_, writeErr := fmt.Fprintf(writer, "Error: %v\n", err)
-		err = errors.Join(err, writeErr)
+		_, _ = fmt.Fprintf(writer, "Error: %v\n", err)
+		if title == "up" || title == "devcontainer up" {
+			path, saveErr := saveFailedStartLog(writer.raw.Bytes())
+			err = errors.Join(err, saveErr)
+			if path != "" {
+				_, _ = fmt.Fprintf(writer, "\nFull log: %s\n", path)
+				err = fmt.Errorf("%w (full log: %s)", err, path)
+			}
+		}
 	}
-	err = errors.Join(err, file.Close())
-	writer.raw = nil
-	_, _ = fmt.Fprintf(writer, "\nFull log: %s\n", file.Name())
 	showLogs(title, []byte(writer.String()))
-	if err != nil {
-		return fmt.Errorf("%w (full log: %s)", err, file.Name())
-	}
 	return err
+}
+
+func saveFailedStartLog(output []byte) (string, error) {
+	file, err := os.CreateTemp("", "dch-devcontainer-*.log")
+	if err != nil {
+		return "", fmt.Errorf("create devcontainer log: %w", err)
+	}
+	_, writeErr := file.Write(output)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return "", fmt.Errorf("write devcontainer log: %w", err)
+	}
+	return file.Name(), nil
 }
 
 func runLoggedCommand(cmd *exec.Cmd, writer *liveLogWriter, onExit func(), before func(io.Writer) error) error {
@@ -101,11 +123,15 @@ func runLoggedCommand(cmd *exec.Cmd, writer *liveLogWriter, onExit func(), befor
 		defer onExit()
 	}
 	if before != nil {
-		if err := before(writer); err != nil {
+		var initialization logBuffer
+		if err := before(&initialization); err != nil {
+			_, _ = writer.Write(initialization.Bytes())
+			writer.Flush()
 			return err
 		}
-		// Hooks may finish without a newline; keep the CLI's first stage separate.
-		writer.Flush()
+		if writer.raw != nil {
+			_, _ = writer.raw.Write(initialization.Bytes())
+		}
 	}
 	cmd.Stdout = writer
 	cmd.Stderr = writer

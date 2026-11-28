@@ -8,27 +8,26 @@ import (
 
 var buildLogTimestamp = regexp.MustCompile(`^\[[^\]]+\]\s*`)
 var buildLogStep = regexp.MustCompile(`^(#\d+)\s+(?:(\d+(?:\.\d+)?)(?: |$))?(.*)$`)
-var apkInstall = regexp.MustCompile(`^\(\d+/\d+\) Installing (\S+)`)
+var buildStage = regexp.MustCompile(`^(\[[^\]]+\])\s+(.*)$`)
 
-type featureLogSummary struct {
-	fields             []string
-	name               string
-	dependencies       []string
-	collectingPackages bool
-	packageTable       bool
-	inHeader           bool
+type buildStepSummary struct {
+	stage    string
+	command  string
+	status   string
+	header   []string
+	inHeader bool
 }
 
 type buildLogEntry struct {
-	text    string
-	feature *featureLogSummary
-	hidden  bool
+	text   string
+	step   *buildStepSummary
+	hidden bool
 }
 
 type compactBuildLog struct {
 	pending string
 	entries []buildLogEntry
-	steps   map[string]*featureLogSummary
+	steps   map[string]*buildStepSummary
 	failed  bool
 }
 
@@ -60,106 +59,66 @@ func (log *compactBuildLog) Flush() {
 }
 
 func (log *compactBuildLog) line(line string) {
-	line = buildLogTimestamp.ReplaceAllString(logANSISequence.ReplaceAllString(line, ""), "")
-	if strings.TrimSpace(line) == "" {
+	line = logANSISequence.ReplaceAllString(line, "")
+	plain := buildLogTimestamp.ReplaceAllString(line, "")
+	if strings.TrimSpace(plain) == "" {
 		return
 	}
-	parts := buildLogStep.FindStringSubmatch(line)
+	parts := buildLogStep.FindStringSubmatch(plain)
 	if parts == nil {
 		log.entries = append(log.entries, buildLogEntry{text: line})
 		return
 	}
-	if parts[2] == "" {
-		log.entries = append(log.entries, buildLogEntry{text: line})
+	if log.steps == nil {
+		log.steps = make(map[string]*buildStepSummary)
+	}
+	step := log.steps[parts[1]]
+	if stage := buildStage.FindStringSubmatch(parts[3]); parts[2] == "" && stage != nil {
+		step = &buildStepSummary{stage: stage[1], command: stage[2]}
+		log.steps[parts[1]] = step
+		log.entries = append(log.entries, buildLogEntry{step: step})
 		return
 	}
-	log.buildOutput(parts[1], parts[3])
+	log.stepOutput(step, parts[2], parts[3])
 }
 
-func (log *compactBuildLog) buildOutput(step, text string) {
+func (log *compactBuildLog) stepOutput(step *buildStepSummary, elapsed, text string) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return
 	}
-	if strings.HasPrefix(trimmed, "Feature") && strings.Contains(trimmed, ":") {
-		if log.steps == nil {
-			log.steps = make(map[string]*featureLogSummary)
+	if step != nil {
+		if elapsed == "" && (strings.HasPrefix(trimmed, "DONE") || trimmed == "CACHED") {
+			step.status = trimmed
+			return
 		}
-		summary := &featureLogSummary{name: strings.TrimSpace(strings.SplitN(trimmed, ":", 2)[1]), inHeader: true}
-		summary.fields = append(summary.fields, trimmed)
-		log.steps[step] = summary
-		log.entries = append(log.entries, buildLogEntry{feature: summary})
-		return
+		if elapsed != "" && step.consumeHeader(text) {
+			return
+		}
 	}
-	if summary := log.steps[step]; summary != nil {
-		summary.consume(text)
+	log.entries = append(log.entries, buildLogEntry{text: text, hidden: !isBuildError(trimmed)})
+}
+
+func (step *buildStepSummary) consumeHeader(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "Feature") && strings.Contains(trimmed, ":") {
+		step.inHeader = true
+		step.header = append(step.header, strings.Repeat("=", 75), text)
+		return true
 	}
-	log.entries = append(log.entries, buildLogEntry{text: step + " " + trimmed, hidden: !isBuildError(trimmed)})
+	if !step.inHeader {
+		return false
+	}
+	step.header = append(step.header, text)
+	if strings.HasPrefix(trimmed, "====") {
+		step.inHeader = false
+	}
+	return true
 }
 
 func isBuildError(text string) bool {
 	lower := strings.ToLower(text)
 	return strings.HasPrefix(lower, "error") || strings.Contains(lower, ": error") || strings.HasPrefix(lower, "e:") || strings.Contains(lower, "failed") || strings.Contains(lower, "not found")
-}
-
-func (summary *featureLogSummary) consume(text string) {
-	trimmed := strings.TrimSpace(text)
-	if summary.inHeader {
-		if strings.HasPrefix(trimmed, "====") {
-			summary.inHeader = false
-			return
-		}
-		key, _, _ := strings.Cut(trimmed, ":")
-		if strings.TrimSpace(key) != "Id" {
-			summary.fields = append(summary.fields, text)
-		}
-		return
-	}
-	if strings.HasPrefix(trimmed, "The following NEW packages will be installed:") || strings.HasPrefix(trimmed, "The following packages will be upgraded:") {
-		summary.collectingPackages = true
-		return
-	}
-	if summary.collectingPackages {
-		if strings.HasPrefix(text, " ") && trimmed != "" {
-			for _, name := range strings.Fields(text) {
-				summary.addDependency(name)
-			}
-			return
-		}
-		summary.collectingPackages = false
-	}
-	summary.packageLine(trimmed)
-}
-
-func (summary *featureLogSummary) packageLine(text string) {
-	if text == "Installing:" || text == "Installing dependencies:" || text == "Installing weak dependencies:" || text == "Upgrading:" {
-		summary.packageTable = true
-		return
-	}
-	if summary.packageTable {
-		fields := strings.Fields(text)
-		if len(fields) >= 5 {
-			summary.addDependency(fields[0])
-			return
-		}
-		summary.packageTable = false
-	}
-	if match := apkInstall.FindStringSubmatch(text); match != nil {
-		summary.addDependency(match[1])
-		return
-	}
-	if strings.HasPrefix(text, "Selecting previously unselected package ") {
-		summary.addDependency(strings.TrimSuffix(strings.TrimPrefix(text, "Selecting previously unselected package "), "."))
-	}
-}
-
-func (summary *featureLogSummary) addDependency(name string) {
-	for _, existing := range summary.dependencies {
-		if name == existing {
-			return
-		}
-	}
-	summary.dependencies = append(summary.dependencies, name)
 }
 
 func (log *compactBuildLog) String() string {
@@ -168,23 +127,26 @@ func (log *compactBuildLog) String() string {
 		if entry.hidden && !log.failed {
 			continue
 		}
-		if entry.feature == nil {
+		if entry.step == nil {
 			fmt.Fprintln(&output, entry.text)
 		} else {
-			entry.feature.render(&output)
+			entry.step.render(&output)
 		}
 	}
 	return output.String()
 }
 
-func (summary *featureLogSummary) render(output *strings.Builder) {
-	fmt.Fprintf(output, "====================== %s ======================\n", summary.name)
-	for _, field := range summary.fields {
-		fmt.Fprintln(output, field)
+func (step *buildStepSummary) render(output *strings.Builder) {
+	if len(step.header) > 0 {
+		fmt.Fprintln(output, step.stage)
+		for _, line := range step.header {
+			fmt.Fprintln(output, line)
+		}
+		return
 	}
-	fmt.Fprintln(output, "Dependencies  :")
-	for _, name := range summary.dependencies {
-		fmt.Fprintln(output, "    - "+name)
+	status := ""
+	if step.status != "" {
+		status = " (" + step.status + ")"
 	}
-	fmt.Fprintln(output, strings.Repeat("=", 72))
+	fmt.Fprintf(output, "%s%s %s\n", step.stage, status, step.command)
 }

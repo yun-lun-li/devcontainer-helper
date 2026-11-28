@@ -88,7 +88,7 @@ The coding CLIs support apt-get, apk, dnf, and yum images. Use local Docker with
 
 Rebuild existing containers to apply the Codex history links. Run `codex resume` from the project's workspace to see its conversations. If host and container workspace paths differ, use `codex resume --all` to find host conversations. History stored only in an old container must be backed up before removing it.
 
-Start and Build retain the full command, Feature initialization output, stdout, stderr, and errors in a private `dch-devcontainer-*.log` file in the system temporary directory (normally `/tmp`). The log screen displays `Full log: /tmp/dch-devcontainer-….log` on success or failure. The file is written as output arrives, preserves raw output before terminal summaries, and remains available after returning to the menu.
+Only failed Starts save the full command, Feature initialization output, stdout, stderr, and errors to a private `dch-devcontainer-*.log` file in the system temporary directory (normally `/tmp`). The log screen displays the saved path. Successful Starts and Builds do not write log files. The screen hides successful initialization output and build progress chatter, combines build stages with their DONE/CACHED status, and displays Feature headers without BuildKit prefixes.
 
 #### GitHub CLI setup
 

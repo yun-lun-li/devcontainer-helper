@@ -10,7 +10,7 @@ import (
 )
 
 func TestDevcontainerRetainsFullLogs(t *testing.T) {
-	for _, outcome := range []string{"success", "command-failure", "initialization-failure"} {
+	for _, outcome := range []string{"success", "command-failure", "initialization-failure", "build-failure"} {
 		t.Run(outcome, func(t *testing.T) { testDevcontainerRetainsFullLog(t, outcome) })
 	}
 }
@@ -36,12 +36,20 @@ func testDevcontainerRetainsFullLog(t *testing.T, outcome string) {
 		return nil
 	}
 	script := "printf '#1 0.1 hidden stdout\\n'; printf '\\033[31mraw stderr\\033[0m\\r\\n' >&2"
-	if outcome == "command-failure" {
+	if outcome == "command-failure" || outcome == "build-failure" {
 		script += "; exit 7"
 	}
-	err = runDevcontainerWithLogs(exec.Command("sh", "-c", script), "up", "$ devcontainer up\n", nil, before)
+	title := "devcontainer up"
+	if outcome == "build-failure" {
+		title = "devcontainer build"
+	}
+	err = runDevcontainerWithLogs(exec.Command("sh", "-c", script), title, "$ devcontainer up\n", nil, before)
 	if (err != nil) != (outcome != "success") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if outcome == "success" || outcome == "build-failure" {
+		requireNoRetainedLog(t, dir, screen)
+		return
 	}
 	path := retainedLogPath(t, dir)
 	raw, err := os.ReadFile(path)
@@ -60,6 +68,19 @@ func testDevcontainerRetainsFullLog(t *testing.T, outcome string) {
 		t.Fatal(err)
 	}
 	requireLogContains(t, string(output), []string{"Full log: " + path})
+}
+
+func requireNoRetainedLog(t *testing.T, dir, screen string) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "dch-devcontainer-*.log"))
+	if err != nil || len(paths) != 0 {
+		t.Fatalf("unexpected logs: %v, %v", paths, err)
+	}
+	output, err := os.ReadFile(screen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLogOmits(t, string(output), []string{"Full log:"})
 }
 
 func retainedLogPath(t *testing.T, dir string) string {
