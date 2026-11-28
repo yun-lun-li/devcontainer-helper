@@ -22,5 +22,7 @@ install_dependencies
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 curl -fsSL --retry 3 https://antigravity.google/cli/install.sh -o "$TMP_DIR/install.sh"
-bash "$TMP_DIR/install.sh" --dir /usr/local/bin
+HOME="$TMP_DIR" bash "$TMP_DIR/install.sh" --dir /usr/local/bin
 /usr/local/bin/agy --version
+
+sh ./configure.sh

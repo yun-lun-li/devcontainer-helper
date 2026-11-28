@@ -1,13 +1,25 @@
 {
-  "id": "codex",
-  "version": "1.0.0",
-  "name": "OpenAI Codex CLI",
+  "customizations": {
+    "dch": {
+      "initializeCommand": "sh \"$DCH_FEATURE_DIR/initialize.sh\""
+    }
+  },
   "description": "Install OpenAI Codex CLI",
+  "id": "codex",
+  "mounts": [
+    {
+      "source": "${localEnv:HOME}/.codex",
+      "target": "/mnt/dch/user-state/.codex",
+      "type": "bind"
+    }
+  ],
+  "name": "OpenAI Codex CLI",
   "options": {
     "codexVersion": {
-      "type": "string",
       "default": "latest",
-      "description": "Codex release version (e.g. rust-v0.XX.X)"
+      "description": "Codex release version (e.g. rust-v0.XX.X)",
+      "type": "string"
     }
-  }
+  },
+  "version": "1.1.0"
 }

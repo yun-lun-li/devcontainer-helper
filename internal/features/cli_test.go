@@ -41,7 +41,7 @@ func assertCLIEnabled(t *testing.T, cli CLI, project string, want bool) {
 
 func assertBundledCLIAssets(t *testing.T, cli CLI, project string) {
 	t.Helper()
-	for _, name := range []string{"devcontainer-feature.json", "install.sh"} {
+	for _, name := range []string{"devcontainer-feature.json", "install.sh", "initialize.sh", "configure.sh"} {
 		source, err := os.ReadFile(filepath.Join("assets", cli.ID, name))
 		if err != nil {
 			t.Fatal(err)
@@ -109,5 +109,26 @@ func TestCLIFeaturesRejectInvalidConfigurationAndIDs(t *testing.T) {
 		if err := cli.SetEnabled(project, true); err == nil {
 			t.Fatalf("accepted invalid settings for %s", cli.ID)
 		}
+	}
+}
+
+func TestRefreshCLIAssetsPreservesOptionsAndManualFeatures(t *testing.T) {
+	base := `{"features":{"./.dch/features/codex-cli":{"codexVersion":"rust-v0.1.0"},"./features/claude-cli":{}}}`
+	project := newMenuProject(t, base)
+	if err := RefreshCLIAssets(project); err != nil {
+		t.Fatal(err)
+	}
+	assertBundledCLIAssets(t, SupportedCLIs()[1], project)
+	for _, id := range []string{"claude-cli", "agy"} {
+		if _, err := os.Stat(filepath.Join(project, ".devcontainer", ".dch", "features", id)); !os.IsNotExist(err) {
+			t.Fatalf("copied disabled or manual Feature %s: %v", id, err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(project, ".devcontainer", "devcontainer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != base {
+		t.Fatalf("refresh changed configuration: %s", data)
 	}
 }

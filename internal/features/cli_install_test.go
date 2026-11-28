@@ -22,6 +22,7 @@ func testNativeCLIInstaller(t *testing.T, feature, manager string) {
 	t.Helper()
 	dir := prepareNativeCLIInstaller(t, feature, manager)
 	cmd := exec.Command("/bin/sh", filepath.Join(dir, "install.sh"))
+	cmd.Dir = dir
 	output, err := cmd.CombinedOutput()
 	if manager == "unsupported" || manager == "failure" || manager == "download-failure" {
 		if err == nil {
@@ -62,7 +63,7 @@ func prepareNativeCLIInstaller(t *testing.T, feature, manager string) string {
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"bash", "install", "mktemp", "rm", "mkdir", "chmod", "dirname"} {
+	for _, name := range []string{"sh", "bash", "install", "mktemp", "rm", "mkdir", "chmod", "dirname", "ln", "readlink"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
@@ -79,7 +80,13 @@ func prepareNativeCLIInstaller(t *testing.T, feature, manager string) string {
 	}
 	data = []byte(strings.ReplaceAll(string(data), "/usr/local", filepath.Join(dir, "local")))
 	writeInstallerFile(t, filepath.Join(dir, "install.sh"), data)
+	configure, err := os.ReadFile(filepath.Join("assets", feature, "configure.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeInstallerFile(t, filepath.Join(dir, "configure.sh"), configure)
 	t.Setenv("PATH", bin)
+	t.Setenv("_REMOTE_USER_HOME", filepath.Join(dir, "container-home"))
 	t.Setenv("VERSION", "stable")
 	t.Setenv("DCH_TEST_ARGS", filepath.Join(dir, "args"))
 	t.Setenv("DCH_TEST_MANAGER", manager)

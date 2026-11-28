@@ -26,3 +26,5 @@ curl -fsSL --retry 3 https://claude.ai/install.sh -o "$TMP_DIR/install.sh"
 HOME="$TMP_DIR" bash "$TMP_DIR/install.sh" "${VERSION:-latest}"
 install -m 755 "$TMP_DIR/.local/bin/claude" /usr/local/bin/claude
 /usr/local/bin/claude --version
+
+sh ./configure.sh

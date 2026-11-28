@@ -68,6 +68,30 @@ func (cli CLI) SetEnabled(project string, enabled bool) error {
 	return common.SetLocalFeature(project, cli.key(), map[string]any{})
 }
 
+// RefreshCLIAssets updates enabled managed Features before Start or Build.
+// Feature options remain in the project's configuration unchanged.
+func RefreshCLIAssets(project string) error {
+	data, err := common.MergedDevcontainerConfig(project)
+	if err != nil {
+		return err
+	}
+	var config struct {
+		Features map[string]json.RawMessage `json:"features"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		return err
+	}
+	for _, cli := range SupportedCLIs() {
+		if _, enabled := config.Features[cli.key()]; !enabled {
+			continue
+		}
+		if err := cli.installAssets(project); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (cli CLI) installAssets(project string) error {
 	dir := filepath.Join(project, ".devcontainer", ".dch", "features", cli.ID)
 	if err := os.MkdirAll(dir, 0700); err != nil {

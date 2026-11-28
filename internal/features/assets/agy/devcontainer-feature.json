@@ -1,6 +1,18 @@
 {
+  "customizations": {
+    "dch": {
+      "initializeCommand": "sh \"$DCH_FEATURE_DIR/initialize.sh\""
+    }
+  },
+  "description": "Install agy using the official Antigravity CLI installer",
   "id": "agy",
-  "version": "1.0.0",
+  "mounts": [
+    {
+      "source": "${localEnv:HOME}/.gemini",
+      "target": "/mnt/dch/user-state/.gemini",
+      "type": "bind"
+    }
+  ],
   "name": "Google Antigravity CLI",
-  "description": "Install agy using the official Antigravity CLI installer"
+  "version": "1.1.0"
 }

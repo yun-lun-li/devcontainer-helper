@@ -137,6 +137,9 @@ func initializeProjectFeatures(p Project, config []byte, configPath string) erro
 	if len(settings.Features) == 0 {
 		return nil
 	}
+	if err := features.RefreshCLIAssets(p.Path); err != nil {
+		return err
+	}
 	screenHeading("Initialize Feature host requirements")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

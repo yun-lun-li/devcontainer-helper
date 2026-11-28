@@ -111,3 +111,5 @@ install_codex() {
 
 install_dependencies
 install_codex
+
+sh ./configure.sh
