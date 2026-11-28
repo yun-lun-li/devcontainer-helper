@@ -30,11 +30,13 @@ type buildLogEntry struct {
 }
 
 type compactBuildLog struct {
-	pending string
-	entries []buildLogEntry
-	steps   map[string]*buildStepSummary
-	failed  bool
-	started time.Time
+	pending           string
+	entries           []buildLogEntry
+	steps             map[string]*buildStepSummary
+	failed            bool
+	started           time.Time
+	operationStarted  time.Time
+	startingContainer bool
 }
 
 func (log *compactBuildLog) Write(data []byte) {
@@ -83,12 +85,15 @@ func (log *compactBuildLog) line(line string) {
 	if strings.TrimSpace(plain) == "" {
 		return
 	}
+	timestamp := buildLineTime(line)
+	if log.operationStarted.IsZero() && buildLogTimestamp.MatchString(line) {
+		log.operationStarted = timestamp
+	}
 	parts := buildLogStep.FindStringSubmatch(plain)
 	if parts == nil {
-		log.entries = append(log.entries, buildLogEntry{text: line})
+		log.devcontainerLine(line, plain)
 		return
 	}
-	timestamp := buildLineTime(line)
 	if log.started.IsZero() {
 		log.started = timestamp
 		log.event(timestamp, "Building devcontainer image and installing features…")
@@ -177,7 +182,7 @@ func (step *buildStepSummary) consumeDependency(text string) {
 
 func isBuildError(text string) bool {
 	lower := strings.ToLower(text)
-	return strings.HasPrefix(lower, "error") || strings.Contains(lower, ": error") || strings.HasPrefix(lower, "e:") || strings.Contains(lower, "failed") || strings.Contains(lower, "not found")
+	return lower == "error" || strings.HasPrefix(lower, "error:") || strings.HasPrefix(lower, "error ") || strings.Contains(lower, ": error") || strings.HasPrefix(lower, "e:") || strings.Contains(lower, "failed") || strings.Contains(lower, "not found")
 }
 
 func (log *compactBuildLog) String() string {

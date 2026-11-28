@@ -78,3 +78,51 @@ func TestBuildSummaryCachedFeatures(t *testing.T) {
 	requireLogContains(t, log.String(), []string{"Building devcontainer image", "Image built"})
 	requireLogOmits(t, log.String(), []string{"Installing feature:", "Dependencies", "RUN install", "CACHED"})
 }
+
+func TestBuildSummaryOmitsErrorsLabel(t *testing.T) {
+	var log compactBuildLog
+	log.Write([]byte("#1 [stage 1/1] RUN install\n#1 0.1 errors\nerrors\n#1 DONE 0.1s\n"))
+	requireLogOmits(t, log.String(), []string{"errors"})
+	log.failed = true
+	requireLogContains(t, log.String(), []string{"errors"})
+}
+
+func TestBuildSummaryContainerReady(t *testing.T) {
+	var log compactBuildLog
+	log.Write([]byte("[2026-11-28T15:31:44.248Z] @devcontainers/cli 0.89.0\n" +
+		"[2026-11-28T15:31:44.300Z] Start: Run: docker buildx build --load --build-arg USERNAME=apie .\n" +
+		"[2026-11-28T15:32:10.248Z] Start: Run: docker run --sig-proxy=false --mount type=bind,source=/host,target=/workspace image\n" +
+		"[2026-11-28T15:32:10.300Z] Container started\n" +
+		"[2026-11-28T15:32:10.448Z] Running the postCreateCommand from devcontainer.json...\n" +
+		"[2026-11-28T15:32:11.248Z] {\"outcome\":\"success\",\"containerId\":\"example\",\"remoteUser\":\"apie\",\"remoteWorkspaceFolder\":\"/workspaces/devcontainer-helper\",\"ociAuthDiagnostics\":{}}\n"))
+	output := log.String()
+	requireLogContains(t, output, []string{
+		"[2026-11-28T15:32:10.248Z] Starting container and running postCreateCommand…",
+		"[2026-11-28T15:32:11.248Z] Ready in 27s · apie · /workspaces/devcontainer-helper",
+	})
+	requireLogOmits(t, output, []string{"docker buildx build", "docker run", "Container started", "Running the postCreateCommand", "ociAuthDiagnostics", "containerId"})
+	if strings.Count(output, "Starting container") != 1 {
+		t.Fatalf("expected one starting event:\n%s", output)
+	}
+	log.failed = true
+	requireLogContains(t, log.String(), []string{"docker buildx build", "docker run", "ociAuthDiagnostics"})
+}
+
+func TestBuildSummaryUnprefixedResult(t *testing.T) {
+	var log compactBuildLog
+	log.Write([]byte("$ devcontainer up\n{\"outcome\":\"success\",\"remoteUser\":\"apie\",\"remoteWorkspaceFolder\":\"/workspaces/example\"}"))
+	log.Flush()
+	requireLogContains(t, log.String(), []string{"Ready in 0s · apie · /workspaces/example"})
+	requireLogOmits(t, log.String(), []string{"\"outcome\""})
+}
+
+func TestBuildSummaryKeepsDiagnostics(t *testing.T) {
+	var log compactBuildLog
+	input := "#1 [stage 1/1] RUN install\n#1 0.1 error: broken build\n#1 0.2 error while installing\n" +
+		"error: container failed\n{\"outcome\":\"error\",\"message\":\"startup failed\"}\n" +
+		"{\"outcome\":\"success\"}\n{\"outcome\":\"success\",broken}\n" +
+		"postCreateCommand output\n"
+	log.Write([]byte(input))
+	requireLogContains(t, log.String(), []string{"error: broken build", "error while installing", "error: container failed", "startup failed", "{\"outcome\":\"success\"}", "broken}", "postCreateCommand output"})
+	requireLogOmits(t, log.String(), []string{"Ready in"})
+}
