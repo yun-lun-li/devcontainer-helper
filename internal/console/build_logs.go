@@ -21,22 +21,25 @@ type buildStepSummary struct {
 	header       []string
 	dependencies []string
 	inHeader     bool
+	timer        buildLogTimer
 }
 
 type buildLogEntry struct {
 	text   string
 	step   *buildStepSummary
 	hidden bool
+	timer  *buildLogTimer
 }
 
 type compactBuildLog struct {
-	pending           string
-	entries           []buildLogEntry
-	steps             map[string]*buildStepSummary
-	failed            bool
-	started           time.Time
-	operationStarted  time.Time
-	startingContainer bool
+	pending          string
+	entries          []buildLogEntry
+	steps            map[string]*buildStepSummary
+	failed           bool
+	started          time.Time
+	operationStarted time.Time
+	buildTimer       *buildLogTimer
+	containerTimer   *buildLogTimer
 }
 
 func (log *compactBuildLog) Write(data []byte) {
@@ -96,7 +99,7 @@ func (log *compactBuildLog) line(line string) {
 	}
 	if log.started.IsZero() {
 		log.started = timestamp
-		log.event(timestamp, "Building devcontainer image and installing features…")
+		log.buildTimer = log.timedEvent(timestamp, "Building devcontainer image and installing features…")
 	}
 	if log.steps == nil {
 		log.steps = make(map[string]*buildStepSummary)
@@ -131,7 +134,9 @@ func (log *compactBuildLog) stepOutput(step *buildStepSummary, elapsed, text str
 	if step != nil {
 		if elapsed == "" && (strings.HasPrefix(trimmed, "DONE") || trimmed == "CACHED") {
 			step.status = trimmed
+			step.timer.stop(timestamp)
 			if strings.HasPrefix(step.command, "exporting to ") && strings.HasPrefix(trimmed, "DONE") {
+				log.buildTimer.stop(timestamp)
 				log.event(timestamp, fmt.Sprintf("Image built (%s)", timestamp.Sub(log.started).Round(time.Second)))
 			}
 			return
@@ -150,6 +155,7 @@ func (step *buildStepSummary) consumeHeader(text string, timestamp time.Time) bo
 		_, name, _ := strings.Cut(trimmed, ":")
 		step.name = strings.TrimSpace(name)
 		step.timestamp = timestamp
+		step.timer = buildLogTimer{started: timestamp}
 		step.inHeader = true
 		return true
 	}
@@ -186,23 +192,27 @@ func isBuildError(text string) bool {
 }
 
 func (log *compactBuildLog) String() string {
+	return log.stringAt(time.Now())
+}
+
+func (log *compactBuildLog) stringAt(now time.Time) string {
 	var output strings.Builder
 	for _, entry := range log.entries {
 		if entry.hidden && !log.failed {
 			continue
 		}
 		if entry.step == nil {
-			fmt.Fprintln(&output, entry.text)
+			fmt.Fprintln(&output, entry.text+entry.timer.suffix(now))
 		} else {
-			entry.step.render(&output, log.failed)
+			entry.step.render(&output, log.failed, now)
 		}
 	}
 	return output.String()
 }
 
-func (step *buildStepSummary) render(output *strings.Builder, failed bool) {
+func (step *buildStepSummary) render(output *strings.Builder, failed bool, now time.Time) {
 	if step.name != "" {
-		fmt.Fprintf(output, "[%s] Installing feature: %s\n", step.timestamp.Format("2006-01-02T15:04:05.000Z"), step.name)
+		fmt.Fprintf(output, "[%s] Installing feature: %s%s\n", step.timestamp.Format("2006-01-02T15:04:05.000Z"), step.name, step.timer.suffix(now))
 		for _, line := range step.header {
 			fmt.Fprintln(output, "  | "+line)
 		}

@@ -88,8 +88,11 @@ func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()
 	rows, width, _ := terminalSize()
 	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}, raw: &logBuffer{}}
 	_, _ = fmt.Fprint(writer, command)
+	stopRefresh := writer.startRefresh()
 	err := runLoggedCommand(cmd, writer, nil, before)
+	stopRefresh()
 	writer.Flush()
+	writer.compact.finish(time.Now())
 	if err != nil {
 		writer.compact.failed = true
 		_, _ = fmt.Fprintf(writer, "Error: %v\n", err)

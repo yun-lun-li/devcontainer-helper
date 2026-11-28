@@ -20,7 +20,7 @@ func TestBuildSummaryDependenciesAndTiming(t *testing.T) {
 	output := log.String()
 	requireLogContains(t, output, []string{
 		"[2026-11-28T14:36:40.087Z] Building devcontainer image and installing features…",
-		"Installing feature: GitHub CLI with host pass\n  | Description   : Use a GitHub PAT stored in host pass.\n  | Version       : 1.0.1\n  | Options       :\n  |     PASSENTRY=\"dch/github/pat\"\n  | Dependencies  :\n  |   - libintl (0.24.1-r0)",
+		"Installing feature: GitHub CLI with host pass (0s)\n  | Description   : Use a GitHub PAT stored in host pass.\n  | Version       : 1.0.1\n  | Options       :\n  |     PASSENTRY=\"dch/github/pat\"\n  | Dependencies  :\n  |   - libintl (0.24.1-r0)",
 		"[2026-11-28T14:37:02.087Z] Image built (22s)",
 	})
 	requireLogOmits(t, output, []string{"#1", "#20", "RUN install", "Id            :", "====", "noise", "[internal]", "DONE"})

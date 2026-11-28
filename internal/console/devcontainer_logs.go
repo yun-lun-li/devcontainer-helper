@@ -12,9 +12,9 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 	trimmed := strings.TrimSpace(plain)
 	hidden := trimmed == "errors" || strings.HasPrefix(plain, "Start: Run: docker buildx build ")
 	if isContainerStart(plain) {
-		if !log.startingContainer {
-			log.event(timestamp, "Starting container and running postCreateCommand…")
-			log.startingContainer = true
+		if log.containerTimer == nil {
+			log.buildTimer.stop(timestamp)
+			log.containerTimer = log.timedEvent(timestamp, "Starting container and running postCreateCommand…")
 		}
 		hidden = true
 	}
@@ -23,6 +23,7 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 		elapsed = timestamp.Sub(log.operationStarted)
 	}
 	if message := containerReadyMessage(trimmed, elapsed); message != "" {
+		log.finish(timestamp)
 		log.event(timestamp, message)
 		hidden = true
 	}
