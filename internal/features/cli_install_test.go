@@ -119,3 +119,123 @@ printf '%s\n' '#!/bin/sh' \
 'printf "#!/bin/sh\nexit 0\n" > "$dest"' \
 'chmod +x "$dest"' > "$1"
 `
+
+func TestCodexCLIInstaller(t *testing.T) {
+	for _, manager := range []string{"apk", "apt-get", "dnf", "yum", "existing", "unsupported", "failure", "download-failure"} {
+		t.Run(manager, func(t *testing.T) {
+			dir := prepareCodexCLIInstaller(t, manager)
+			cmd := exec.Command("/bin/sh", filepath.Join(dir, "install.sh"))
+			cmd.Dir = dir
+			output, err := cmd.CombinedOutput()
+			if manager == "unsupported" || manager == "failure" || manager == "download-failure" {
+				if err == nil {
+					t.Fatalf("expected installer failure: %s", output)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("installer failed: %v\n%s", err, output)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "local", "bin", "codex")); err != nil {
+				t.Fatal(err)
+			}
+			gotEnv, err := os.ReadFile(filepath.Join(dir, "codex-env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantEnv := strings.Join([]string{
+				"CODEX_HOME=" + filepath.Join(dir, "local", "share", "codex"),
+				"CODEX_INSTALL_DIR=" + filepath.Join(dir, "local", "bin"),
+				"CODEX_NON_INTERACTIVE=1",
+				"CODEX_RELEASE=rust-v0.1.0",
+			}, "\n") + "\n"
+			if string(gotEnv) != wantEnv {
+				t.Fatalf("installer env = %q, want %q", gotEnv, wantEnv)
+			}
+			pkgPath := filepath.Join(dir, "pkg-args")
+			if manager == "existing" {
+				if _, err := os.Stat(pkgPath); !os.IsNotExist(err) {
+					t.Fatalf("ran package manager when dependencies already existed: %v", err)
+				}
+				return
+			}
+			pkgs, err := os.ReadFile(pkgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, forbidden := range []string{"bubblewrap", "procps"} {
+				if strings.Contains(string(pkgs), forbidden) {
+					t.Fatalf("unexpected package %q in %q", forbidden, pkgs)
+				}
+			}
+		})
+	}
+}
+
+func prepareCodexCLIInstaller(t *testing.T, manager string) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(filepath.Join(dir, "local", "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tools := []string{"sh", "mktemp", "rm", "mkdir", "chmod", "ln", "readlink", "id"}
+	if manager == "existing" {
+		tools = append(tools, "tar", "gzip")
+	}
+	for _, name := range tools {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch manager {
+	case "existing", "unsupported":
+	case "failure":
+		writeInstallerFile(t, filepath.Join(bin, "apk"), []byte("#!/bin/sh\nexit 7\n"))
+	case "download-failure":
+		writeInstallerFile(t, filepath.Join(bin, "apk"), []byte("#!/bin/sh\nexit 0\n"))
+	default:
+		script := "#!/bin/sh\nprintf '%s\n' \"$@\" >> \"$DCH_TEST_PKG_ARGS\"\n"
+		writeInstallerFile(t, filepath.Join(bin, manager), []byte(script))
+	}
+	writeInstallerFile(t, filepath.Join(bin, "curl"), []byte(fakeCodexInstallerDownload))
+	data, err := os.ReadFile(filepath.Join("assets", "codex-cli", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.ReplaceAll(string(data), "/usr/local", filepath.Join(dir, "local")))
+	writeInstallerFile(t, filepath.Join(dir, "install.sh"), data)
+	configure, err := os.ReadFile(filepath.Join("assets", "codex-cli", "configure.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeInstallerFile(t, filepath.Join(dir, "configure.sh"), configure)
+	t.Setenv("PATH", bin)
+	t.Setenv("_REMOTE_USER_HOME", filepath.Join(dir, "container-home"))
+	t.Setenv("CODEXVERSION", "rust-v0.1.0")
+	t.Setenv("DCH_TEST_CODEX_ENV", filepath.Join(dir, "codex-env"))
+	t.Setenv("DCH_TEST_PKG_ARGS", filepath.Join(dir, "pkg-args"))
+	t.Setenv("DCH_TEST_MANAGER", manager)
+	return dir
+}
+
+const fakeCodexInstallerDownload = `#!/bin/sh
+[ "$DCH_TEST_MANAGER" != download-failure ] || exit 7
+while [ "$1" != -o ]; do shift; done
+shift
+printf '%s\n' \
+'#!/bin/sh' \
+'set -eu' \
+'printf "CODEX_HOME=%s\nCODEX_INSTALL_DIR=%s\nCODEX_NON_INTERACTIVE=%s\nCODEX_RELEASE=%s\n" "$CODEX_HOME" "$CODEX_INSTALL_DIR" "$CODEX_NON_INTERACTIVE" "$CODEX_RELEASE" > "$DCH_TEST_CODEX_ENV"' \
+'mkdir -p "$CODEX_HOME/packages/standalone/current/bin" "$CODEX_INSTALL_DIR"' \
+'printf "#!/bin/sh\necho codex-cli 0.0.0-test\n" > "$CODEX_HOME/packages/standalone/current/bin/codex"' \
+'chmod +x "$CODEX_HOME/packages/standalone/current/bin/codex"' \
+'ln -sf "$CODEX_HOME/packages/standalone/current/bin/codex" "$CODEX_INSTALL_DIR/codex"' > "$1"
+`

@@ -14,6 +14,12 @@ var cliStatePaths = map[string][]string{
 	"agy":        {".gemini"},
 }
 
+var cliLinkedPaths = map[string][]string{
+	"claude-cli": {".claude", ".claude.json"},
+	"codex-cli":  {".codex/auth.json", ".codex/config.toml", ".codex/AGENTS.md", ".codex/skills"},
+	"agy":        {".gemini"},
+}
+
 func TestCLIStateMounts(t *testing.T) {
 	for feature, names := range cliStatePaths {
 		t.Run(feature, func(t *testing.T) {
@@ -100,20 +106,37 @@ func TestClaudeStateInitializationRejectsDirectoryAsConfig(t *testing.T) {
 	}
 }
 
+func TestCodexStateInitializationCreatesPrivateSkillsDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	runCLIStateScript(t, "codex-cli", "initialize.sh")
+	skillsDir := filepath.Join(home, ".codex", "skills")
+	assertStateDirectory(t, skillsDir)
+	path := filepath.Join(skillsDir, "existing-skill")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runCLIStateScript(t, "codex-cli", "initialize.sh")
+	assertStateContents(t, path, "keep")
+}
+
 func TestCLIStateLinksUseContainerUserHome(t *testing.T) {
-	for feature, names := range cliStatePaths {
+	for feature, names := range cliLinkedPaths {
 		t.Run(feature, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("_REMOTE_USER_HOME", home)
 			runCLIStateScript(t, feature, "configure.sh")
 			runCLIStateScript(t, feature, "configure.sh")
+			if feature == "codex-cli" {
+				assertStateDirectory(t, filepath.Join(home, ".codex"))
+			}
 			for _, name := range names {
 				target, err := os.Readlink(filepath.Join(home, name))
 				if err != nil {
 					t.Fatal(err)
 				}
 				if target != "/mnt/dch/user-state/"+name {
-					t.Fatalf("incorrect state link: %s", target)
+					t.Fatalf("incorrect state link for %s: %s", name, target)
 				}
 			}
 		})
@@ -136,6 +159,42 @@ func TestCLIStateLinksPreserveExistingImageData(t *testing.T) {
 			assertStateContents(t, path, "keep")
 		})
 	}
+}
+
+func TestCodexStateLinksPreserveExistingSymlinkAndEntryData(t *testing.T) {
+	t.Run("existing-symlink-dir", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("_REMOTE_USER_HOME", home)
+		link := filepath.Join(home, ".codex")
+		if err := os.Symlink("/some/other/path", link); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", filepath.Join("assets", "codex-cli", "configure.sh"))
+		if output, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("replaced existing .codex symlink: %s", output)
+		}
+		target, err := os.Readlink(link)
+		if err != nil || target != "/some/other/path" {
+			t.Fatalf("symlink changed: %q, %v", target, err)
+		}
+	})
+	t.Run("existing-config-file", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("_REMOTE_USER_HOME", home)
+		codexDir := filepath.Join(home, ".codex")
+		if err := os.Mkdir(codexDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(codexDir, "config.toml")
+		if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", filepath.Join("assets", "codex-cli", "configure.sh"))
+		if output, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("replaced existing codex config: %s", output)
+		}
+		assertStateContents(t, path, "keep")
+	})
 }
 
 func runCLIStateScript(t *testing.T, feature, name string) {

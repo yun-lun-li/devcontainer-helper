@@ -258,31 +258,38 @@ Bundled Feature definitions and installation scripts live in `internal/features/
 and are embedded into the dch binary at compile time. This repository's `.devcontainer/`
 contains its own development environment configuration.
 
-Codex uses the bundled `internal/features/assets/codex-cli` Feature, including
-its `codexVersion` option, musl binaries for x86_64/aarch64, and procps dependency.
+Codex uses the [official Codex installer](https://chatgpt.com/codex/install.sh);
+its `codexVersion` option defaults to `latest` and accepts a release version.
 Claude uses the [official native installer](https://code.claude.com/docs/en/setup);
 its `version` option defaults to `latest` and also accepts `stable` or a release version.
 agy uses the [official Antigravity CLI installer](https://antigravity.google/docs/cli-getting-started?hl=en)
-and installs the current release. Both install commands into `/usr/local/bin`
+and installs the current release. All three install commands into `/usr/local/bin`
 for all container users and support apt-get, apk, dnf, and yum images.
 Each CLI Feature bind-mounts these paths from your host home:
 
 | CLI | Host paths | Included state |
 | --- | --- | --- |
 | Claude Code | `~/.claude/` and `~/.claude.json` | File-based credentials, settings, sessions, account and project state |
-| Codex | `~/.codex/` | `auth.json`, `config.toml`, sessions and other user state |
+| Codex | `~/.codex/` | `auth.json`, `config.toml`, `AGENTS.md`, and `skills/` linked into a container-local `~/.codex/` |
 | agy | `~/.gemini/` | CLI state in `antigravity-cli/` and shared settings, hooks and plugins in `config/` |
 
-The Features mount at `/mnt/dch/user-state/` and link the appropriate dotfiles in
-the container remote user's home, which can differ from your host home. The image
+The Features mount at `/mnt/dch/user-state/` and link the appropriate paths in
+the container remote user's home, which can differ from your host home. For
+Codex, the container keeps its own `~/.codex/` directory so background daemon
+sockets, PIDs, locks, sessions, and SQLite databases stay isolated per
+container while linking `auth.json`, `config.toml`, `AGENTS.md`, and `skills/`
+to the mounted host directory. The image
 must not already contain files or directories at those dotfile paths; installation
 fails rather than replacing existing data. Use local Docker and matching host/container
 UIDs so the container can write refreshed tokens and settings back to the host.
-Changes and logout actions inside the container also affect the mounted host state.
+Changes to linked files inside the container also affect the mounted host state
+(for Codex, `codex logout` only unlinks the container's `auth.json` link and
+retains the host's `auth.json`).
 The default home paths are used; custom `CODEX_HOME` or `CLAUDE_CONFIG_DIR` locations
 need corresponding manual mount configuration.
 
-dch's Feature host hooks create missing directories with private permissions and
+dch's Feature host hooks create missing directories (including `~/.codex/skills`)
+with private permissions and
 create `~/.claude.json` as `{}` only when absent. Existing data is preserved. Use dch
 Start/Build to run these hooks; with another Dev Container tool, prepare the host
 paths yourself. Run **Build** once after upgrading to apply new mounts to an existing
