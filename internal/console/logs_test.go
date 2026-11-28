@@ -46,3 +46,15 @@ func checkLiveLogTail(t *testing.T, width int) {
 		t.Fatalf("old log still visible in final frame: %s", latest)
 	}
 }
+
+func TestWrappedLogLinesOmitsTrailingEmptyLine(t *testing.T) {
+	for _, output := range []string{"ready", "ready\n", "ready\r\n"} {
+		lines := wrappedLogLines(output, 80)
+		if len(lines) != 1 || lines[0] != "ready" {
+			t.Errorf("wrappedLogLines(%q) = %q, want [ready]", output, lines)
+		}
+	}
+	if lines := wrappedLogLines("", 80); len(lines) != 0 {
+		t.Errorf("empty output produced %d lines", len(lines))
+	}
+}

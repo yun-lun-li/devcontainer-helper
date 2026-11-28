@@ -64,6 +64,10 @@ func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()
 	_, _ = writer.Write([]byte(command))
 	err := runLoggedCommand(cmd, writer, onExit, before)
 	writer.Flush()
+	if err != nil {
+		writer.compact.failed = true
+		_, _ = fmt.Fprintf(writer, "Error: %v\n", err)
+	}
 	showLogs(title, []byte(writer.String()))
 	return err
 }
@@ -222,6 +226,10 @@ func wrappedLogLines(output string, width int) []string {
 	plain := logANSISequence.ReplaceAllString(output, "")
 	plain = strings.ReplaceAll(plain, "\r\n", "\n")
 	plain = strings.ReplaceAll(plain, "\r", "\n")
+	plain = strings.TrimRight(plain, "\n")
+	if plain == "" {
+		return nil
+	}
 	lines := strings.Split(plain, "\n")
 	inner := width - 6
 	if inner < 20 {

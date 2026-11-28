@@ -22,12 +22,14 @@ type featureLogSummary struct {
 type buildLogEntry struct {
 	text    string
 	feature *featureLogSummary
+	hidden  bool
 }
 
 type compactBuildLog struct {
 	pending string
 	entries []buildLogEntry
 	steps   map[string]*featureLogSummary
+	failed  bool
 }
 
 func (log *compactBuildLog) Write(data []byte) {
@@ -59,6 +61,9 @@ func (log *compactBuildLog) Flush() {
 
 func (log *compactBuildLog) line(line string) {
 	line = buildLogTimestamp.ReplaceAllString(logANSISequence.ReplaceAllString(line, ""), "")
+	if strings.TrimSpace(line) == "" {
+		return
+	}
 	parts := buildLogStep.FindStringSubmatch(line)
 	if parts == nil {
 		log.entries = append(log.entries, buildLogEntry{text: line})
@@ -73,6 +78,9 @@ func (log *compactBuildLog) line(line string) {
 
 func (log *compactBuildLog) buildOutput(step, text string) {
 	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
 	if strings.HasPrefix(trimmed, "Feature") && strings.Contains(trimmed, ":") {
 		if log.steps == nil {
 			log.steps = make(map[string]*featureLogSummary)
@@ -86,9 +94,7 @@ func (log *compactBuildLog) buildOutput(step, text string) {
 	if summary := log.steps[step]; summary != nil {
 		summary.consume(text)
 	}
-	if isBuildError(trimmed) {
-		log.entries = append(log.entries, buildLogEntry{text: step + " " + trimmed})
-	}
+	log.entries = append(log.entries, buildLogEntry{text: step + " " + trimmed, hidden: !isBuildError(trimmed)})
 }
 
 func isBuildError(text string) bool {
@@ -159,6 +165,9 @@ func (summary *featureLogSummary) addDependency(name string) {
 func (log *compactBuildLog) String() string {
 	var output strings.Builder
 	for _, entry := range log.entries {
+		if entry.hidden && !log.failed {
+			continue
+		}
 		if entry.feature == nil {
 			fmt.Fprintln(&output, entry.text)
 		} else {
