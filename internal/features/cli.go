@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	featureassets "dch/.devcontainer/features"
 	"dch/internal/common"
 )
 
@@ -74,12 +73,12 @@ func (cli CLI) installAssets(project string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	files, err := featureassets.CLIs.ReadDir(cli.ID)
+	files, err := bundledFeatures.ReadDir("assets/" + cli.ID)
 	if err != nil {
 		return err
 	}
 	for _, file := range files {
-		data, err := featureassets.CLIs.ReadFile(cli.ID + "/" + file.Name())
+		data, err := bundledFeatures.ReadFile("assets/" + cli.ID + "/" + file.Name())
 		if err != nil {
 			return err
 		}

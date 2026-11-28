@@ -73,7 +73,7 @@ func prepareNativeCLIInstaller(t *testing.T, feature, manager string) string {
 	}
 	prepareNativePackageManager(t, bin, manager)
 	writeInstallerFile(t, filepath.Join(bin, "curl"), []byte(fakeNativeDownload))
-	data, err := os.ReadFile(filepath.Join("..", "..", ".devcontainer", "features", feature, "install.sh"))
+	data, err := os.ReadFile(filepath.Join("assets", feature, "install.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

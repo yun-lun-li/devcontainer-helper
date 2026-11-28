@@ -113,7 +113,7 @@ Do not put secrets in Feature options.
 
 ### GitHub CLI with a PAT in host pass
 
-The local Feature at `.devcontainer/features/github-cli` reuses an existing `gh`
+The bundled Feature at `internal/features/assets/github-cli` reuses an existing `gh`
 or installs GitHub CLI using `apk`, `apt-get`, `dnf`, or `yum`. The configured
 package repositories must provide `github-cli` (Alpine) or `gh` (other systems).
 It installs a `gh` wrapper and an HTTPS Git credential helper.
@@ -172,7 +172,7 @@ to remove the Feature from the container. Keep `devcontainer.local.json` and
 existing containers. The menu manages GitHub CLI, Claude Code, OpenAI Codex CLI,
 and Google Antigravity CLI (agy).
 
-For manual setup instead, copy the Feature directory into your project's
+For manual setup instead, copy `internal/features/assets/github-cli` into your project's
 `.devcontainer/features/github-cli`, then add this to `devcontainer.json` or
 your `devcontainer.local.json`. Initialize host pass/GPG yourself for this path;
 Start/Build and `host-pass prepare` do not install packages or create GPG keys:
@@ -252,7 +252,11 @@ its setting in `devcontainer.local.json`. Disabling removes the local setting;
 run **Build** to apply it. Base configuration and manually configured Features
 must be managed in their original configuration files.
 
-Codex reuses this repository's `.devcontainer/features/codex-cli` Feature, including
+Bundled Feature definitions and installation scripts live in `internal/features/assets/`
+and are embedded into the dch binary at compile time. This repository's `.devcontainer/`
+contains its own development environment configuration.
+
+Codex uses the bundled `internal/features/assets/codex-cli` Feature, including
 its `codexVersion` option, musl binaries for x86_64/aarch64, and procps dependency.
 Claude uses the [official native installer](https://code.claude.com/docs/en/setup);
 its `version` option defaults to `latest` and also accepts `stable` or a release version.

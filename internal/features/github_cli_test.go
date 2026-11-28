@@ -11,7 +11,7 @@ import (
 
 func TestGitCredentialHelperOnlySuppliesGitHubHTTPS(t *testing.T) {
 	dir := installFakeCurl(t)
-	script := filepath.Join("..", "..", ".devcontainer", "features", "github-cli", "credential-helper.sh")
+	script := filepath.Join("assets", "github-cli", "credential-helper.sh")
 	cases := []struct {
 		name, action, input string
 		supplies            bool
@@ -59,7 +59,7 @@ func TestGitHubWrapperUsesHostPATForChildOnly(t *testing.T) {
 	if err := os.WriteFile(real, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join("..", "..", ".devcontainer", "features", "github-cli", "gh-wrapper.sh"))
+	source, err := os.ReadFile(filepath.Join("assets", "github-cli", "gh-wrapper.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestAdaptersFailWithoutPrintingPATWhenSocketFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"credential-helper.sh", "gh-wrapper.sh"} {
-		cmd := exec.Command("sh", filepath.Join("..", "..", ".devcontainer", "features", "github-cli", name), "get")
+		cmd := exec.Command("sh", filepath.Join("assets", "github-cli", name), "get")
 		cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
 		output, err := cmd.CombinedOutput()
 		if err == nil || bytes.Contains(output, []byte("github_pat_TEST_ONLY")) {

@@ -42,7 +42,7 @@ func assertCLIEnabled(t *testing.T, cli CLI, project string, want bool) {
 func assertBundledCLIAssets(t *testing.T, cli CLI, project string) {
 	t.Helper()
 	for _, name := range []string{"devcontainer-feature.json", "install.sh"} {
-		source, err := os.ReadFile(filepath.Join("..", "..", ".devcontainer", "features", cli.ID, name))
+		source, err := os.ReadFile(filepath.Join("assets", cli.ID, name))
 		if err != nil {
 			t.Fatal(err)
 		}
