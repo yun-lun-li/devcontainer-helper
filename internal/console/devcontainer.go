@@ -37,12 +37,6 @@ func invokeDevcontainerCommand(cleanup func(), args ...string) error {
 	command := "$ devcontainer " + strings.Join(args, " ") + "\n\n"
 	cmd := exec.Command("devcontainer", args...)
 	cmd.Stdin = os.Stdin
-	if action == "up" {
-		if err := runStartWithLogs(cmd, title, command, cleanup); err != nil {
-			return fmt.Errorf("devcontainer command failed: %w", err)
-		}
-		return nil
-	}
 	if args[0] == "exec" || !screenActive {
 		screenHeading(title)
 		fmt.Print(command)
