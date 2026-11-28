@@ -342,3 +342,22 @@ func awaitFile(t *testing.T, path string) {
 	}
 	t.Fatal("command did not start")
 }
+
+func TestPrepareDefersTokenReadUntilAuthentication(t *testing.T) {
+	project, _ := setupHost(t)
+	cancel, done := startService(t, project, "github/project")
+	defer finishService(t, cancel, done)
+	if err := hostpass.Prepare(context.Background(), project, "github/project", nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	argsPath := filepath.Join(project, "pass-args")
+	if _, err := os.Stat(argsPath); !os.IsNotExist(err) {
+		t.Fatalf("prepare invoked pass: %v", err)
+	}
+	if got := request(t, serviceClient(project), "GET", "/token"); got != fakePAT {
+		t.Fatal("authentication did not read PAT")
+	}
+	if _, err := os.Stat(argsPath); err != nil {
+		t.Fatalf("authentication did not invoke pass: %v", err)
+	}
+}
