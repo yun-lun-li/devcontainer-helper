@@ -169,7 +169,8 @@ stops the project's host pass service, retaining the encrypted PAT. Run **Build*
 to remove the Feature from the container. Keep `devcontainer.local.json` and
 `.devcontainer/.dch/` out of version control. Features configured in the base
 `devcontainer.json` must be managed there. Feature files remain available for
-existing containers. The menu currently manages the bundled GitHub CLI Feature.
+existing containers. The menu manages GitHub CLI, Claude Code, OpenAI Codex CLI,
+and Google Antigravity CLI (agy).
 
 For manual setup instead, copy the Feature directory into your project's
 `.devcontainer/features/github-cli`, then add this to `devcontainer.json` or
@@ -241,3 +242,21 @@ stop each project's old service and prepare it again to join the shared process.
 Socket isolation assumes containers can access only their own socket directory.
 It does not isolate projects from other host processes running as the same user,
 or from containers allowed to mount other projects' sockets or control Docker.
+
+### Coding CLI Features
+
+Open a project's **Features** menu to enable **Claude Code**, **OpenAI Codex CLI**,
+or **Google Antigravity CLI (agy)** independently, then run **Build** to install them.
+dch bundles each Feature and copies it to `.devcontainer/.dch/features/`, storing
+its setting in `devcontainer.local.json`. Disabling removes the local setting;
+run **Build** to apply it. Base configuration and manually configured Features
+must be managed in their original configuration files.
+
+Codex reuses this repository's `.devcontainer/features/codex-cli` Feature, including
+its `codexVersion` option, musl binaries for x86_64/aarch64, and procps dependency.
+Claude uses the [official native installer](https://code.claude.com/docs/en/setup);
+its `version` option defaults to `latest` and also accepts `stable` or a release version.
+agy uses the [official Antigravity CLI installer](https://antigravity.google/docs/cli-getting-started?hl=en)
+and installs the current release. Both install commands into `/usr/local/bin`
+for all container users and support apt-get, apk, dnf, and yum images.
+Sign in to each CLI inside the container after building.
