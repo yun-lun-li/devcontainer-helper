@@ -79,12 +79,16 @@ Open a project in `dch console`, choose **Features**, and use Space or Enter to 
 | --- | --- |
 | GitHub CLI with host pass | `gh` and HTTPS Git authentication using a GitHub PAT stored in host `pass`. |
 | Claude Code | Claude CLI with shared host settings and file-based login state from `~/.claude/` and `~/.claude.json`. |
-| OpenAI Codex CLI | Codex CLI with shared host credentials, config, instructions, and skills from `~/.codex/`; runtime data stays in the container. |
+| OpenAI Codex CLI | Codex CLI with shared host credentials, config, instructions, skills, and conversation history from `~/.codex/`; runtime databases and caches stay in the container. |
 | Google Antigravity CLI (agy) | agy CLI with shared host settings and file-based login state from `~/.gemini/`. |
 
 Features are saved in `.devcontainer/devcontainer.local.json`, with bundled files under `.devcontainer/.dch/features/`. Keep both the local config and `.devcontainer/.dch/` out of version control. Features defined in the base `devcontainer.json` must be managed there. Disabling a Feature keeps its host data.
 
 The coding CLIs support apt-get, apk, dnf, and yum images. Use local Docker with matching host/container UIDs for shared state. Host keychain/keyring logins may require signing in again inside the container.
+
+Rebuild existing containers to apply the Codex history links. Run `codex resume` from the project's workspace to see its conversations. If host and container workspace paths differ, use `codex resume --all` to find host conversations. History stored only in an old container must be backed up before removing it.
+
+Start and Build retain the full command, Feature initialization output, stdout, stderr, and errors in a private `dch-devcontainer-*.log` file in the system temporary directory (normally `/tmp`). The log screen displays `Full log: /tmp/dch-devcontainer-….log` on success or failure. The file is written as output arrives, preserves raw output before terminal summaries, and remains available after returning to the menu.
 
 #### GitHub CLI setup
 

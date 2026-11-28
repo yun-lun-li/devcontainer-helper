@@ -19,7 +19,7 @@ if [ "$(id -u)" = 0 ] && [ -n "$remote_user" ]; then
     fi
     chown "$owner" "$codex_dir"
 fi
-for name in auth.json config.toml AGENTS.md skills; do
+for name in auth.json config.toml AGENTS.md skills sessions archived_sessions history.jsonl session_index.jsonl; do
     link="$codex_dir/$name"
     target="/mnt/dch/user-state/.codex/$name"
     if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then

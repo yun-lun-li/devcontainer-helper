@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,7 +17,7 @@ var cliStatePaths = map[string][]string{
 
 var cliLinkedPaths = map[string][]string{
 	"claude-cli": {".claude", ".claude.json"},
-	"codex-cli":  {".codex/auth.json", ".codex/config.toml", ".codex/AGENTS.md", ".codex/skills"},
+	"codex-cli":  {".codex/auth.json", ".codex/config.toml", ".codex/AGENTS.md", ".codex/skills", ".codex/sessions", ".codex/archived_sessions", ".codex/history.jsonl", ".codex/session_index.jsonl"},
 	"agy":        {".gemini"},
 }
 
@@ -224,5 +225,52 @@ func assertStateContents(t *testing.T, path, want string) {
 	}
 	if string(data) != want {
 		t.Fatalf("%s: contents changed", path)
+	}
+}
+
+func TestCodexHistoryInitializationPreservesHostData(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	runCLIStateScript(t, "codex-cli", "initialize.sh")
+	for _, name := range []string{"sessions", "archived_sessions"} {
+		assertStateDirectory(t, filepath.Join(home, ".codex", name))
+	}
+	for _, name := range []string{"history.jsonl", "session_index.jsonl"} {
+		path := filepath.Join(home, ".codex", name)
+		assertStateContents(t, path, "")
+		if err := os.WriteFile(path, []byte("existing history\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		runCLIStateScript(t, "codex-cli", "initialize.sh")
+		assertStateContents(t, path, "existing history\n")
+	}
+}
+
+func TestCodexConversationsSurviveContainerReplacement(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("HOME", host)
+	runCLIStateScript(t, "codex-cli", "initialize.sh")
+	script, err := os.ReadFile(filepath.Join("assets", "codex-cli", "configure.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "configure.sh")
+	script = []byte(strings.ReplaceAll(string(script), "/mnt/dch/user-state", host))
+	if err := os.WriteFile(path, script, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		home := t.TempDir()
+		t.Setenv("_REMOTE_USER_HOME", home)
+		if output, err := exec.Command("sh", path).CombinedOutput(); err != nil {
+			t.Fatalf("configure: %v\n%s", err, output)
+		}
+		conversation := filepath.Join(home, ".codex", "sessions", "project-conversation.jsonl")
+		if i == 0 {
+			if err := os.WriteFile(conversation, []byte("project conversation"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		assertStateContents(t, conversation, "project conversation")
 	}
 }

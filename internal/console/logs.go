@@ -1,6 +1,7 @@
 package console
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,11 +21,17 @@ type liveLogWriter struct {
 	rows    int
 	width   int
 	compact *compactBuildLog
+	raw     *os.File
 }
 
 func (w *liveLogWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.raw != nil {
+		if n, err := w.raw.Write(p); err != nil {
+			return n, err
+		}
+	}
 	if w.compact != nil {
 		w.compact.Write(p)
 	} else {
@@ -59,16 +66,33 @@ func (w *liveLogWriter) output() string {
 
 // runDevcontainerWithLogs streams build output into a bounded, bordered viewport.
 func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func(), before func(io.Writer) error) error {
+	if onExit != nil {
+		defer onExit()
+	}
+	file, err := os.CreateTemp("", "dch-devcontainer-*.log")
+	if err != nil {
+		return fmt.Errorf("create devcontainer log: %w", err)
+	}
+	defer file.Close()
 	rows, width, _ := terminalSize()
-	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}}
-	_, _ = writer.Write([]byte(command))
-	err := runLoggedCommand(cmd, writer, onExit, before)
+	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}, raw: file}
+	_, err = fmt.Fprintf(writer, "%sFull log: %s\n\n", command, file.Name())
+	if err == nil {
+		err = runLoggedCommand(cmd, writer, nil, before)
+	}
 	writer.Flush()
 	if err != nil {
 		writer.compact.failed = true
-		_, _ = fmt.Fprintf(writer, "Error: %v\n", err)
+		_, writeErr := fmt.Fprintf(writer, "Error: %v\n", err)
+		err = errors.Join(err, writeErr)
 	}
+	err = errors.Join(err, file.Close())
+	writer.raw = nil
+	_, _ = fmt.Fprintf(writer, "\nFull log: %s\n", file.Name())
 	showLogs(title, []byte(writer.String()))
+	if err != nil {
+		return fmt.Errorf("%w (full log: %s)", err, file.Name())
+	}
 	return err
 }
 
