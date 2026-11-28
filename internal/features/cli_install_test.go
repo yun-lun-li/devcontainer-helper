@@ -121,54 +121,60 @@ printf '%s\n' '#!/bin/sh' \
 `
 
 func TestCodexCLIInstaller(t *testing.T) {
-	for _, manager := range []string{"apk", "apt-get", "dnf", "yum", "existing", "unsupported", "failure", "download-failure"} {
+	for _, manager := range []string{"apk", "apt-get", "dnf", "yum", "existing", "missing-procps", "unsupported", "failure", "download-failure"} {
 		t.Run(manager, func(t *testing.T) {
-			dir := prepareCodexCLIInstaller(t, manager)
-			cmd := exec.Command("/bin/sh", filepath.Join(dir, "install.sh"))
-			cmd.Dir = dir
-			output, err := cmd.CombinedOutput()
-			if manager == "unsupported" || manager == "failure" || manager == "download-failure" {
-				if err == nil {
-					t.Fatalf("expected installer failure: %s", output)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("installer failed: %v\n%s", err, output)
-			}
-			if _, err := os.Stat(filepath.Join(dir, "local", "bin", "codex")); err != nil {
-				t.Fatal(err)
-			}
-			gotEnv, err := os.ReadFile(filepath.Join(dir, "codex-env"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantEnv := strings.Join([]string{
-				"CODEX_HOME=" + filepath.Join(dir, "local", "share", "codex"),
-				"CODEX_INSTALL_DIR=" + filepath.Join(dir, "local", "bin"),
-				"CODEX_NON_INTERACTIVE=1",
-				"CODEX_RELEASE=rust-v0.1.0",
-			}, "\n") + "\n"
-			if string(gotEnv) != wantEnv {
-				t.Fatalf("installer env = %q, want %q", gotEnv, wantEnv)
-			}
-			pkgPath := filepath.Join(dir, "pkg-args")
-			if manager == "existing" {
-				if _, err := os.Stat(pkgPath); !os.IsNotExist(err) {
-					t.Fatalf("ran package manager when dependencies already existed: %v", err)
-				}
-				return
-			}
-			pkgs, err := os.ReadFile(pkgPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, forbidden := range []string{"bubblewrap", "procps"} {
-				if strings.Contains(string(pkgs), forbidden) {
-					t.Fatalf("unexpected package %q in %q", forbidden, pkgs)
-				}
-			}
+			testCodexCLIInstaller(t, manager)
 		})
+	}
+}
+
+func testCodexCLIInstaller(t *testing.T, manager string) {
+	t.Helper()
+	dir := prepareCodexCLIInstaller(t, manager)
+	cmd := exec.Command("/bin/sh", filepath.Join(dir, "install.sh"))
+	cmd.Dir = dir
+	output, err := cmd.CombinedOutput()
+	if manager == "unsupported" || manager == "failure" || manager == "download-failure" {
+		if err == nil {
+			t.Fatalf("expected installer failure: %s", output)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("installer failed: %v\n%s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "local", "bin", "codex")); err != nil {
+		t.Fatal(err)
+	}
+	gotEnv, err := os.ReadFile(filepath.Join(dir, "codex-env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := strings.Join([]string{
+		"CODEX_HOME=" + filepath.Join(dir, "local", "share", "codex"),
+		"CODEX_INSTALL_DIR=" + filepath.Join(dir, "local", "bin"),
+		"CODEX_NON_INTERACTIVE=1",
+		"CODEX_RELEASE=rust-v0.1.0",
+	}, "\n") + "\n"
+	if string(gotEnv) != wantEnv {
+		t.Fatalf("installer env = %q, want %q", gotEnv, wantEnv)
+	}
+	pkgPath := filepath.Join(dir, "pkg-args")
+	if manager == "existing" {
+		if _, err := os.Stat(pkgPath); !os.IsNotExist(err) {
+			t.Fatalf("ran package manager when dependencies already existed: %v", err)
+		}
+		return
+	}
+	pkgs, err := os.ReadFile(pkgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pkgs), "\nprocps\n") && !strings.Contains(string(pkgs), "\nprocps-ng\n") {
+		t.Fatalf("missing procps package in %q", pkgs)
+	}
+	if strings.Contains(string(pkgs), "bubblewrap") {
+		t.Fatalf("unexpected bubblewrap package in %q", pkgs)
 	}
 }
 
@@ -183,7 +189,7 @@ func prepareCodexCLIInstaller(t *testing.T, manager string) string {
 		t.Fatal(err)
 	}
 	tools := []string{"sh", "mktemp", "rm", "mkdir", "chmod", "ln", "readlink", "id"}
-	if manager == "existing" {
+	if manager == "existing" || manager == "missing-procps" {
 		tools = append(tools, "tar", "gzip")
 	}
 	for _, name := range tools {
@@ -195,6 +201,13 @@ func prepareCodexCLIInstaller(t *testing.T, manager string) string {
 			t.Fatal(err)
 		}
 	}
+	if manager == "existing" {
+		writeInstallerFile(t, filepath.Join(bin, "ps"), []byte("#!/bin/sh\nexit 0\n"))
+	}
+	packageManager := manager
+	if manager == "missing-procps" {
+		packageManager = "apk"
+	}
 	switch manager {
 	case "existing", "unsupported":
 	case "failure":
@@ -203,7 +216,7 @@ func prepareCodexCLIInstaller(t *testing.T, manager string) string {
 		writeInstallerFile(t, filepath.Join(bin, "apk"), []byte("#!/bin/sh\nexit 0\n"))
 	default:
 		script := "#!/bin/sh\nprintf '%s\n' \"$@\" >> \"$DCH_TEST_PKG_ARGS\"\n"
-		writeInstallerFile(t, filepath.Join(bin, manager), []byte(script))
+		writeInstallerFile(t, filepath.Join(bin, packageManager), []byte(script))
 	}
 	writeInstallerFile(t, filepath.Join(bin, "curl"), []byte(fakeCodexInstallerDownload))
 	data, err := os.ReadFile(filepath.Join("assets", "codex-cli", "install.sh"))
