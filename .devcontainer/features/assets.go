@@ -7,3 +7,8 @@ import "embed"
 //
 //go:embed github-cli/*
 var GitHubCLI embed.FS
+
+// CLIs contains the bundled coding CLI Features.
+//
+//go:embed codex-cli/* claude-cli/* agy/*
+var CLIs embed.FS

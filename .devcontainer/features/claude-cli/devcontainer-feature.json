@@ -1,0 +1,13 @@
+{
+  "id": "claude-cli",
+  "version": "1.0.0",
+  "name": "Claude Code",
+  "description": "Install Claude Code using its official native installer",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "latest",
+      "description": "Claude Code release version or channel (latest or stable)"
+    }
+  }
+}
