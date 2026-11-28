@@ -248,7 +248,9 @@ or from containers allowed to mount other projects' sockets or control Docker.
 Open a project's **Features** menu to enable **Claude Code**, **OpenAI Codex CLI**,
 or **Google Antigravity CLI (agy)** independently, then run **Build** to install them.
 dch bundles each Feature and copies it to `.devcontainer/.dch/features/`, storing
-its setting in `devcontainer.local.json`. Disabling removes the local setting;
+its setting in `devcontainer.local.json`. Start and Build refresh enabled managed
+CLI Feature files from the current binary without changing their options.
+Disabling removes the local setting;
 run **Build** to apply it. Base configuration and manually configured Features
 must be managed in their original configuration files.
 
@@ -263,4 +265,36 @@ its `version` option defaults to `latest` and also accepts `stable` or a release
 agy uses the [official Antigravity CLI installer](https://antigravity.google/docs/cli-getting-started?hl=en)
 and installs the current release. Both install commands into `/usr/local/bin`
 for all container users and support apt-get, apk, dnf, and yum images.
-Sign in to each CLI inside the container after building.
+Each CLI Feature bind-mounts these paths from your host home:
+
+| CLI | Host paths | Included state |
+| --- | --- | --- |
+| Claude Code | `~/.claude/` and `~/.claude.json` | File-based credentials, settings, sessions, account and project state |
+| Codex | `~/.codex/` | `auth.json`, `config.toml`, sessions and other user state |
+| agy | `~/.gemini/` | CLI state in `antigravity-cli/` and shared settings, hooks and plugins in `config/` |
+
+The Features mount at `/mnt/dch/user-state/` and link the appropriate dotfiles in
+the container remote user's home, which can differ from your host home. The image
+must not already contain files or directories at those dotfile paths; installation
+fails rather than replacing existing data. Use local Docker and matching host/container
+UIDs so the container can write refreshed tokens and settings back to the host.
+Changes and logout actions inside the container also affect the mounted host state.
+The default home paths are used; custom `CODEX_HOME` or `CLAUDE_CONFIG_DIR` locations
+need corresponding manual mount configuration.
+
+dch's Feature host hooks create missing directories with private permissions and
+create `~/.claude.json` as `{}` only when absent. Existing data is preserved. Use dch
+Start/Build to run these hooks; with another Dev Container tool, prepare the host
+paths yourself. Run **Build** once after upgrading to apply new mounts to an existing
+container. Disabling a Feature retains host data.
+
+Directory mounts reuse file-based credentials. They cannot access your host's OS
+Keychain/keyring: [Claude on macOS](https://code.claude.com/docs/en/authentication),
+[Codex with keyring storage](https://developers.openai.com/codex/auth), and
+[agy's native keyring sign-in](https://antigravity.google/docs/install?tab=cli)
+may still require an initial login in the container. Codex's file credential cache
+is `~/.codex/auth.json`; its user configuration is
+[`~/.codex/config.toml`](https://developers.openai.com/codex/config-basic).
+agy's [CLI settings](https://antigravity.google/docs/settings?tab=cli) are in
+`~/.gemini/antigravity-cli/settings.json`; mounting `.gemini/` preserves those
+settings and any file-based login state but does not guarantee reuse of a keyring login.
