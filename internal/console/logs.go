@@ -1,7 +1,10 @@
 package console
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -12,47 +15,127 @@ import (
 
 var logANSISequence = regexp.MustCompile("\\x1b\\[[0-?]*[ -/]*[@-~]")
 
+type logBuffer struct {
+	buffer bytes.Buffer
+	mu     sync.Mutex
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *logBuffer) Bytes() []byte {
+	return b.buffer.Bytes()
+}
+
 type liveLogWriter struct {
-	mu    sync.Mutex
-	title string
-	text  strings.Builder
-	rows  int
-	width int
+	mu      sync.Mutex
+	title   string
+	text    strings.Builder
+	rows    int
+	width   int
+	compact *compactBuildLog
+	raw     *logBuffer
 }
 
 func (w *liveLogWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, _ = w.text.Write(p)
-	renderLogBox(w.title, w.text.String(), 0, true, w.rows, w.width)
+	if w.raw != nil {
+		if n, err := w.raw.Write(p); err != nil {
+			return n, err
+		}
+	}
+	if w.compact != nil {
+		w.compact.Write(p)
+	} else {
+		_, _ = w.text.Write(p)
+	}
+	if screenActive || w.compact == nil {
+		renderLogBox(w.title, w.output(), 0, true, w.rows, w.width)
+	}
 	return len(p), nil
 }
 
 func (w *liveLogWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.output()
+}
+
+func (w *liveLogWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.compact != nil {
+		w.compact.Flush()
+	}
+}
+
+func (w *liveLogWriter) output() string {
+	if w.compact != nil {
+		return w.compact.String()
+	}
 	return w.text.String()
 }
 
 // runDevcontainerWithLogs streams build output into a bounded, bordered viewport.
-func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()) error {
-	rows, width, _ := terminalSize()
-	writer := &liveLogWriter{title: title, rows: rows, width: width}
-	_, _ = writer.Write([]byte(command))
-	cmd.Stdout = writer
-	cmd.Stderr = writer
-	if err := cmd.Start(); err != nil {
-		if onExit != nil {
-			onExit()
-		}
-		return err
-	}
-	err := cmd.Wait()
+func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func(), before func(io.Writer) error) error {
 	if onExit != nil {
-		onExit()
+		defer onExit()
+	}
+	rows, width, _ := terminalSize()
+	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}, raw: &logBuffer{}}
+	_, _ = fmt.Fprint(writer, command)
+	err := runLoggedCommand(cmd, writer, nil, before)
+	writer.Flush()
+	if err != nil {
+		writer.compact.failed = true
+		_, _ = fmt.Fprintf(writer, "Error: %v\n", err)
+		if title == "up" || title == "devcontainer up" {
+			path, saveErr := saveFailedStartLog(writer.raw.Bytes())
+			err = errors.Join(err, saveErr)
+			if path != "" {
+				_, _ = fmt.Fprintf(writer, "\nFull log: %s\n", path)
+				err = fmt.Errorf("%w (full log: %s)", err, path)
+			}
+		}
 	}
 	showLogs(title, []byte(writer.String()))
 	return err
+}
+
+func saveFailedStartLog(output []byte) (string, error) {
+	file, err := os.CreateTemp("", "dch-devcontainer-*.log")
+	if err != nil {
+		return "", fmt.Errorf("create devcontainer log: %w", err)
+	}
+	_, writeErr := file.Write(output)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return "", fmt.Errorf("write devcontainer log: %w", err)
+	}
+	return file.Name(), nil
+}
+
+func runLoggedCommand(cmd *exec.Cmd, writer *liveLogWriter, onExit func(), before func(io.Writer) error) error {
+	if onExit != nil {
+		defer onExit()
+	}
+	if before != nil {
+		var initialization logBuffer
+		if err := before(&initialization); err != nil {
+			_, _ = writer.Write(initialization.Bytes())
+			writer.Flush()
+			return err
+		}
+		if writer.raw != nil {
+			_, _ = writer.raw.Write(initialization.Bytes())
+		}
+	}
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	return cmd.Run()
 }
 
 // showLogs keeps the application bar fixed and scrolls only the bordered log box.
@@ -193,6 +276,10 @@ func wrappedLogLines(output string, width int) []string {
 	plain := logANSISequence.ReplaceAllString(output, "")
 	plain = strings.ReplaceAll(plain, "\r\n", "\n")
 	plain = strings.ReplaceAll(plain, "\r", "\n")
+	plain = strings.TrimRight(plain, "\n")
+	if plain == "" {
+		return nil
+	}
 	lines := strings.Split(plain, "\n")
 	inner := width - 6
 	if inner < 20 {

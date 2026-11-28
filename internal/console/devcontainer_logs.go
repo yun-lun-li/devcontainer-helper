@@ -1,0 +1,53 @@
+package console
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+func (log *compactBuildLog) devcontainerLine(line, plain string) {
+	timestamp := buildLineTime(line)
+	trimmed := strings.TrimSpace(plain)
+	hidden := trimmed == "errors" || strings.HasPrefix(plain, "Start: Run: docker buildx build ")
+	if isContainerStart(plain) {
+		if !log.startingContainer {
+			log.event(timestamp, "Starting container and running postCreateCommand…")
+			log.startingContainer = true
+		}
+		hidden = true
+	}
+	var elapsed time.Duration
+	if !log.operationStarted.IsZero() {
+		elapsed = timestamp.Sub(log.operationStarted)
+	}
+	if message := containerReadyMessage(trimmed, elapsed); message != "" {
+		log.event(timestamp, message)
+		hidden = true
+	}
+	log.entries = append(log.entries, buildLogEntry{text: line, hidden: hidden})
+}
+
+func isContainerStart(text string) bool {
+	return strings.HasPrefix(text, "Start: Run: docker run ") || text == "Container started" ||
+		strings.HasPrefix(text, "Running the postCreateCommand from devcontainer.json")
+}
+
+func containerReadyMessage(text string, elapsed time.Duration) string {
+	if !strings.HasPrefix(text, "{") {
+		return ""
+	}
+	var result struct {
+		Outcome               string `json:"outcome"`
+		RemoteUser            string `json:"remoteUser"`
+		RemoteWorkspaceFolder string `json:"remoteWorkspaceFolder"`
+	}
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		return ""
+	}
+	if result.Outcome != "success" || result.RemoteUser == "" || result.RemoteWorkspaceFolder == "" {
+		return ""
+	}
+	return fmt.Sprintf("Ready in %s · %s · %s", elapsed.Round(time.Second), result.RemoteUser, result.RemoteWorkspaceFolder)
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -29,6 +30,10 @@ func invokeDevcontainer(args ...string) error {
 }
 
 func invokeDevcontainerCommand(cleanup func(), args ...string) error {
+	return invokeDevcontainerWithInitialization(cleanup, nil, args...)
+}
+
+func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer) error, args ...string) error {
 	action := args[0]
 	if action == "up" && hasArgument(args, "--remove-existing-container") {
 		action = "build"
@@ -37,7 +42,7 @@ func invokeDevcontainerCommand(cleanup func(), args ...string) error {
 	command := "$ devcontainer " + strings.Join(args, " ") + "\n\n"
 	cmd := exec.Command("devcontainer", args...)
 	cmd.Stdin = os.Stdin
-	if args[0] == "exec" || !screenActive {
+	if args[0] == "exec" || (!screenActive && before == nil && args[0] != "up") {
 		screenHeading(title)
 		fmt.Print(command)
 		cmd.Stdout = os.Stdout
@@ -52,7 +57,7 @@ func invokeDevcontainerCommand(cleanup func(), args ...string) error {
 		}
 		return nil
 	}
-	err := runDevcontainerWithLogs(cmd, title, command, cleanup)
+	err := runDevcontainerWithLogs(cmd, title, command, cleanup, before)
 	if err != nil {
 		return fmt.Errorf("devcontainer command failed: %w", err)
 	}
@@ -98,11 +103,6 @@ func invokeProjectDevcontainerWithConfig(p Project, config []byte, args ...strin
 		return fmt.Errorf("write temporary merged devcontainer config: %w", err)
 	}
 
-	if args[0] == "up" {
-		if err := initializeProjectFeatures(p, config, mergedPath); err != nil {
-			return err
-		}
-	}
 	if args[0] == "exec" {
 		execArgs := make([]string, 0, len(args)+2)
 		execArgs = append(execArgs, args[0], "--config", mergedPath)
@@ -124,10 +124,14 @@ func invokeProjectDevcontainerWithConfig(p Project, config []byte, args ...strin
 			"--id-label", "devcontainer.config_file="+basePath,
 		)
 	}
-	return invokeDevcontainerWithCleanup(func() { _ = os.RemoveAll(tempDir) }, args...)
+	var before func(io.Writer) error
+	if args[0] == "up" {
+		before = func(output io.Writer) error { return initializeProjectFeatures(p, config, mergedPath, output) }
+	}
+	return invokeDevcontainerWithInitialization(func() { _ = os.RemoveAll(tempDir) }, before, args...)
 }
 
-func initializeProjectFeatures(p Project, config []byte, configPath string) error {
+func initializeProjectFeatures(p Project, config []byte, configPath string, output io.Writer) error {
 	var settings struct {
 		Features map[string]json.RawMessage `json:"features"`
 	}
@@ -140,10 +144,10 @@ func initializeProjectFeatures(p Project, config []byte, configPath string) erro
 	if err := features.RefreshCLIAssets(p.Path); err != nil {
 		return err
 	}
-	screenHeading("Initialize Feature host requirements")
+	fmt.Fprintln(output, "Initialize Feature configuration")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	return features.Initialize(ctx, p.Path, configPath, os.Stdin, os.Stdout, os.Stderr)
+	return features.Initialize(ctx, p.Path, configPath, os.Stdin, output, output)
 }
 
 func invokeDevcontainerWithCleanup(cleanup func(), args ...string) error {

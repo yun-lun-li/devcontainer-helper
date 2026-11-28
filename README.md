@@ -73,38 +73,35 @@ dch help                  # Show command help
 
 Open a project in `dch console`, choose **Features**, and use Space or Enter to enable or disable a Feature. Run **Build** afterward to apply the change.
 
+**Show config** includes settings contributed by enabled Features, resolved through the Dev Container CLI.
+
 | Feature | What it provides |
 | --- | --- |
 | GitHub CLI with host pass | `gh` and HTTPS Git authentication using a GitHub PAT stored in host `pass`. |
 | Claude Code | Claude CLI with shared host settings and file-based login state from `~/.claude/` and `~/.claude.json`. |
-| OpenAI Codex CLI | Codex CLI with shared host credentials, config, instructions, and skills from `~/.codex/`; runtime data stays in the container. |
+| OpenAI Codex CLI | Codex CLI with shared host credentials, config, instructions, skills, and conversation history from `~/.codex/`; runtime databases and caches stay in the container. |
 | Google Antigravity CLI (agy) | agy CLI with shared host settings and file-based login state from `~/.gemini/`. |
 
 Features are saved in `.devcontainer/devcontainer.local.json`, with bundled files under `.devcontainer/.dch/features/`. Keep both the local config and `.devcontainer/.dch/` out of version control. Features defined in the base `devcontainer.json` must be managed there. Disabling a Feature keeps its host data.
 
 The coding CLIs support apt-get, apk, dnf, and yum images. Use local Docker with matching host/container UIDs for shared state. Host keychain/keyring logins may require signing in again inside the container.
 
-### GitHub CLI setup
+Rebuild existing containers to apply the Codex history links. Run `codex resume` from the project's workspace to see its conversations. If host and container workspace paths differ, use `codex resume --all` to find host conversations. History stored only in an old container must be backed up before removing it.
 
-This Feature supports **Linux with local Docker and matching host/container UIDs**. The container image needs Git and curl. Authentication works with **github.com over HTTPS**; SSH remotes and GitHub Enterprise are not supported.
+Only failed Starts save the full command, Feature initialization output, stdout, stderr, and errors to a private `dch-devcontainer-*.log` file in the system temporary directory (normally `/tmp`). The log screen displays the saved path. Successful Starts and Builds do not write log files. The screen hides successful initialization output and build progress chatter, combines build stages with their DONE/CACHED status, and displays Feature headers without BuildKit prefixes.
 
-1. Open **Features** and enable **GitHub CLI with host pass**.
-2. Enter a host `pass` entry name, such as `dch/github/my-project` — never the PAT itself.
-3. Follow the prompts to install missing host tools, set up GPG/pass, and store or verify the PAT. Setup is saved only after verification succeeds.
-4. Run **Build**, then use `gh` or HTTPS Git commands inside the container.
+#### GitHub CLI setup
 
-The PAT must be the entry's first line (`github_pat_...` or `ghp_...`) and have the permissions needed for your repositories. GPG keys and the password store stay on the host; the container retrieves the PAT through a project-specific socket.
+Requires Linux, local Docker, matching host/container UIDs, and Git and curl in the container. Supports **github.com over HTTPS** only.
 
-To replace the PAT, update the same entry; no rebuild is needed:
+1. Enable **GitHub CLI with host pass** and enter a host `pass` entry name (e.g. `dch/github/my-project`), never the PAT itself.
+2. Follow the prompts to set up host tools and GPG/pass, then store or verify a PAT with the required repository permissions as the entry's first line.
+3. Run **Build**, then use `gh` or HTTPS Git commands inside the container.
+
+GPG keys and the password store stay on the host. To replace the PAT, update the same entry; no rebuild is needed:
 
 ```sh
 pass insert dch/github/my-project
 ```
 
-After restarting the host, use **Start** in dch to restore the credential service. If GPG prompts fail on a headless host, unlock the host GPG agent in a terminal and retry.
-
-Disabling the Feature in the menu stops its credential service and retains the encrypted PAT. To stop the service manually:
-
-```sh
-dch host-pass stop --project /path/to/project
-```
+After a host restart, use **Start** in dch to restore the credential service. Disabling the Feature stops the service and keeps the encrypted PAT.

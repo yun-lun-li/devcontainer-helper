@@ -11,8 +11,16 @@
 	"runArgs": [],
 	"remoteUser": "${localEnv:USER}",
 	"mounts": [
-		"source=dch-go-mod,target=${localEnv:HOME}/go/pkg/mod,type=volume",
-		"source=dch-go-sumdb,target=${localEnv:HOME}/go/pkg/sumdb,type=volume"
+		{
+			"source": "dch-go-mod",
+			"target": "${localEnv:HOME}/go/pkg/mod",
+			"type": "volume"
+		},
+		{
+			"source": "dch-go-sumdb",
+			"target": "${localEnv:HOME}/go/pkg/sumdb",
+			"type": "volume"
+		}
 	],
 	"forwardPorts": [],
 	"postCreateCommand": "go mod tidy",

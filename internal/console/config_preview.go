@@ -6,12 +6,10 @@ import (
 	"os/signal"
 	"strings"
 	"time"
-
-	"dch/internal/common"
 )
 
 func showProjectConfig(p Project) error {
-	data, err := common.MergedDevcontainerConfig(p.Path)
+	data, err := projectPreviewConfig(p)
 	if err != nil {
 		return err
 	}
