@@ -73,6 +73,8 @@ dch help                  # Show command help
 
 Open a project in `dch console`, choose **Features**, and use Space or Enter to enable or disable a Feature. Run **Build** afterward to apply the change.
 
+**Show config** includes settings contributed by enabled Features, resolved through the Dev Container CLI.
+
 | Feature | What it provides |
 | --- | --- |
 | GitHub CLI with host pass | `gh` and HTTPS Git authentication using a GitHub PAT stored in host `pass`. |
@@ -84,27 +86,18 @@ Features are saved in `.devcontainer/devcontainer.local.json`, with bundled file
 
 The coding CLIs support apt-get, apk, dnf, and yum images. Use local Docker with matching host/container UIDs for shared state. Host keychain/keyring logins may require signing in again inside the container.
 
-### GitHub CLI setup
+#### GitHub CLI setup
 
-This Feature supports **Linux with local Docker and matching host/container UIDs**. The container image needs Git and curl. Authentication works with **github.com over HTTPS**; SSH remotes and GitHub Enterprise are not supported.
+Requires Linux, local Docker, matching host/container UIDs, and Git and curl in the container. Supports **github.com over HTTPS** only.
 
-1. Open **Features** and enable **GitHub CLI with host pass**.
-2. Enter a host `pass` entry name, such as `dch/github/my-project` — never the PAT itself.
-3. Follow the prompts to install missing host tools, set up GPG/pass, and store or verify the PAT. Setup is saved only after verification succeeds.
-4. Run **Build**, then use `gh` or HTTPS Git commands inside the container.
+1. Enable **GitHub CLI with host pass** and enter a host `pass` entry name (e.g. `dch/github/my-project`), never the PAT itself.
+2. Follow the prompts to set up host tools and GPG/pass, then store or verify a PAT with the required repository permissions as the entry's first line.
+3. Run **Build**, then use `gh` or HTTPS Git commands inside the container.
 
-The PAT must be the entry's first line (`github_pat_...` or `ghp_...`) and have the permissions needed for your repositories. GPG keys and the password store stay on the host; the container retrieves the PAT through a project-specific socket.
-
-To replace the PAT, update the same entry; no rebuild is needed:
+GPG keys and the password store stay on the host. To replace the PAT, update the same entry; no rebuild is needed:
 
 ```sh
 pass insert dch/github/my-project
 ```
 
-After restarting the host, use **Start** in dch to restore the credential service. If GPG prompts fail on a headless host, unlock the host GPG agent in a terminal and retry.
-
-Disabling the Feature in the menu stops its credential service and retains the encrypted PAT. To stop the service manually:
-
-```sh
-dch host-pass stop --project /path/to/project
-```
+After a host restart, use **Start** in dch to restore the credential service. Disabling the Feature stops the service and keeps the encrypted PAT.
