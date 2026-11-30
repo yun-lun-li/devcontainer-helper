@@ -25,9 +25,15 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 	if message := containerReadyMessage(trimmed, elapsed); message != "" {
 		log.finish(timestamp)
 		log.event(timestamp, message)
+		log.entries[len(log.entries)-1].important = true
 		hidden = true
 	}
-	log.entries = append(log.entries, buildLogEntry{text: line, hidden: hidden})
+	important := isBuildError(trimmed) || strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "Full log:")
+	var phase *buildLogTimer
+	if !hidden && log.containerTimer.running() {
+		phase = log.containerTimer
+	}
+	log.entries = append(log.entries, buildLogEntry{text: line, hidden: hidden, phase: phase, important: important})
 }
 
 func isContainerStart(text string) bool {

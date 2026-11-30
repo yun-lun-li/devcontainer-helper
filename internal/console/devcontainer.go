@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -52,6 +53,9 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 			cleanup()
 		}
 		screenWait()
+		if args[0] == "exec" && isInterruptedCommand(err) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("devcontainer command failed: %w", err)
 		}
@@ -62,6 +66,11 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 		return fmt.Errorf("devcontainer command failed: %w", err)
 	}
 	return nil
+}
+
+func isInterruptedCommand(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 130
 }
 
 func hasArgument(args []string, want string) bool {

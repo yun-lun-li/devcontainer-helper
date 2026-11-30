@@ -24,11 +24,27 @@ type buildStepSummary struct {
 	timer        buildLogTimer
 }
 
+type logLineStyle uint8
+
+const (
+	logStyleDefault logLineStyle = iota
+	logStyleRunning
+	logStyleDone
+)
+
+type styledLogLine struct {
+	text  string
+	style logLineStyle
+}
+
 type buildLogEntry struct {
-	text   string
-	step   *buildStepSummary
-	hidden bool
-	timer  *buildLogTimer
+	text      string
+	step      *buildStepSummary
+	hidden    bool
+	timer     *buildLogTimer
+	phase     *buildLogTimer
+	done      bool
+	important bool
 }
 
 type compactBuildLog struct {
@@ -36,10 +52,15 @@ type compactBuildLog struct {
 	entries          []buildLogEntry
 	steps            map[string]*buildStepSummary
 	failed           bool
+	finished         bool
 	started          time.Time
 	operationStarted time.Time
 	buildTimer       *buildLogTimer
 	containerTimer   *buildLogTimer
+	crActive         bool
+	crStep           *buildStepSummary
+	crElapsed        string
+	crTimestamp      time.Time
 }
 
 func (log *compactBuildLog) Write(data []byte) {
@@ -54,19 +75,23 @@ func (log *compactBuildLog) Write(data []byte) {
 		}
 		line := log.pending[:end]
 		rest := log.pending[end+1:]
-		if log.pending[end] == '\r' {
-			rest = strings.TrimPrefix(rest, "\n")
+		carriageReturn := log.pending[end] == '\r'
+		if carriageReturn && strings.HasPrefix(rest, "\n") {
+			rest = rest[1:]
+			carriageReturn = false
 		}
 		log.pending = rest
-		log.line(line)
+		log.line(line, carriageReturn)
 	}
 }
 
 func (log *compactBuildLog) Flush() {
 	if log.pending != "" {
-		log.line(strings.TrimSuffix(log.pending, "\r"))
+		log.line(strings.TrimSuffix(log.pending, "\r"), false)
 		log.pending = ""
 	}
+	log.crActive = false
+	log.crStep = nil
 }
 
 func buildLineTime(line string) time.Time {
@@ -82,10 +107,14 @@ func (log *compactBuildLog) event(timestamp time.Time, message string) {
 	log.entries = append(log.entries, buildLogEntry{text: fmt.Sprintf("[%s] %s", timestamp.Format("2006-01-02T15:04:05.000Z"), message)})
 }
 
-func (log *compactBuildLog) line(line string) {
-	line = logANSISequence.ReplaceAllString(line, "")
+func (log *compactBuildLog) line(line string, carriageReturn bool) {
+	line = stripTerminalControl(line)
 	plain := buildLogTimestamp.ReplaceAllString(line, "")
 	if strings.TrimSpace(plain) == "" {
+		if !carriageReturn {
+			log.crActive = false
+			log.crStep = nil
+		}
 		return
 	}
 	timestamp := buildLineTime(line)
@@ -94,6 +123,14 @@ func (log *compactBuildLog) line(line string) {
 	}
 	parts := buildLogStep.FindStringSubmatch(plain)
 	if parts == nil {
+		if log.crActive {
+			log.stepOutput(log.crStep, log.crElapsed, plain, log.crTimestamp)
+			if !carriageReturn {
+				log.crActive = false
+				log.crStep = nil
+			}
+			return
+		}
 		log.devcontainerLine(line, plain)
 		return
 	}
@@ -109,7 +146,18 @@ func (log *compactBuildLog) line(line string) {
 		step = newBuildStep(parts[3], timestamp)
 		log.steps[parts[1]] = step
 		log.entries = append(log.entries, buildLogEntry{step: step})
+		log.crActive = false
+		log.crStep = nil
 		return
+	}
+	if carriageReturn {
+		log.crActive = true
+		log.crStep = step
+		log.crElapsed = parts[2]
+		log.crTimestamp = timestamp
+	} else {
+		log.crActive = false
+		log.crStep = nil
 	}
 	log.stepOutput(step, parts[2], parts[3], timestamp)
 }
@@ -138,6 +186,7 @@ func (log *compactBuildLog) stepOutput(step *buildStepSummary, elapsed, text str
 			if strings.HasPrefix(step.command, "exporting to ") && strings.HasPrefix(trimmed, "DONE") {
 				log.buildTimer.stop(timestamp)
 				log.event(timestamp, fmt.Sprintf("Image built (%s)", timestamp.Sub(log.started).Round(time.Second)))
+				log.entries[len(log.entries)-1].done = true
 			}
 			return
 		}
@@ -146,7 +195,8 @@ func (log *compactBuildLog) stepOutput(step *buildStepSummary, elapsed, text str
 		}
 		step.consumeDependency(trimmed)
 	}
-	log.entries = append(log.entries, buildLogEntry{text: text, hidden: !isBuildError(trimmed)})
+	isErr := isBuildError(trimmed)
+	log.entries = append(log.entries, buildLogEntry{text: text, hidden: !isErr, important: isErr})
 }
 
 func (step *buildStepSummary) consumeHeader(text string, timestamp time.Time) bool {
@@ -195,36 +245,89 @@ func (log *compactBuildLog) String() string {
 	return log.stringAt(time.Now())
 }
 
+func (log *compactBuildLog) StyledLines() []styledLogLine {
+	return log.styledLinesAt(time.Now())
+}
+
 func (log *compactBuildLog) stringAt(now time.Time) string {
+	lines := log.styledLinesAt(now)
 	var output strings.Builder
+	for _, line := range lines {
+		fmt.Fprintln(&output, line.text)
+	}
+	return output.String()
+}
+
+func (log *compactBuildLog) styledLinesAt(now time.Time) []styledLogLine {
+	lines := make([]styledLogLine, 0, len(log.entries))
 	for _, entry := range log.entries {
 		if entry.hidden && !log.failed {
 			continue
 		}
 		if entry.step == nil {
-			fmt.Fprintln(&output, entry.text+entry.timer.suffix(now))
+			lines = append(lines, styledLogLine{
+				text:  entry.text + entry.timer.suffix(now),
+				style: log.entryStyle(entry),
+			})
 		} else {
-			entry.step.render(&output, log.failed, now)
+			lines = append(lines, entry.step.renderLines(log.failed, now)...)
 		}
 	}
-	return output.String()
+	return lines
 }
 
-func (step *buildStepSummary) render(output *strings.Builder, failed bool, now time.Time) {
+func (log *compactBuildLog) entryStyle(entry buildLogEntry) logLineStyle {
+	if entry.important {
+		return logStyleRunning
+	}
+	if entry.done {
+		return logStyleDone
+	}
+	if entry.timer != nil {
+		if entry.timer.running() {
+			return logStyleRunning
+		}
+		return logStyleDone
+	}
+	if entry.phase != nil {
+		if entry.phase.running() {
+			return logStyleRunning
+		}
+		return logStyleDone
+	}
+	if !log.finished && log.started.IsZero() && log.containerTimer == nil {
+		return logStyleRunning
+	}
+	return logStyleDone
+}
+
+func (step *buildStepSummary) renderLines(failed bool, now time.Time) []styledLogLine {
+	style := logStyleDone
+	if step.timer.running() {
+		style = logStyleRunning
+	}
 	if step.name != "" {
-		fmt.Fprintf(output, "[%s] Installing feature: %s%s\n", step.timestamp.Format("2006-01-02T15:04:05.000Z"), step.name, step.timer.suffix(now))
+		lines := make([]styledLogLine, 0, 2+len(step.header)+len(step.dependencies))
+		lines = append(lines, styledLogLine{
+			text:  fmt.Sprintf("[%s] Installing feature: %s%s", step.timestamp.Format("2006-01-02T15:04:05.000Z"), step.name, step.timer.suffix(now)),
+			style: style,
+		})
 		for _, line := range step.header {
-			fmt.Fprintln(output, "  | "+line)
+			lines = append(lines, styledLogLine{text: "  | " + line, style: style})
 		}
 		if len(step.dependencies) > 0 {
-			fmt.Fprintln(output, "  | Dependencies  :")
+			lines = append(lines, styledLogLine{text: "  | Dependencies  :", style: style})
 			for _, dependency := range step.dependencies {
-				fmt.Fprintln(output, "  |   - "+dependency)
+				lines = append(lines, styledLogLine{text: "  |   - " + dependency, style: style})
 			}
 		}
-		return
+		return lines
 	}
 	if failed {
-		fmt.Fprintf(output, "%s (%s) %s\n", step.stage, step.status, step.command)
+		return []styledLogLine{{
+			text:  fmt.Sprintf("%s (%s) %s", step.stage, step.status, step.command),
+			style: logStyleDone,
+		}}
 	}
+	return nil
 }

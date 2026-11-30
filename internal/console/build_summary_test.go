@@ -126,3 +126,22 @@ func TestBuildSummaryKeepsDiagnostics(t *testing.T) {
 	requireLogContains(t, log.String(), []string{"error: broken build", "error while installing", "error: container failed", "startup failed", "{\"outcome\":\"success\"}", "broken}", "postCreateCommand output"})
 	requireLogOmits(t, log.String(), []string{"Ready in"})
 }
+
+func TestBuildSummaryHidesCarriageReturnStepProgress(t *testing.T) {
+	var log compactBuildLog
+	input := "#20 [target 1/1] RUN apt-get install -y curl\n" +
+		"#20 0.1 Feature : Example\n#20 0.1 ====\n" +
+		"#20 5.123 (Reading database ... 5%\r(Reading database ... 10%\r(Reading database ... 100%\r(Reading database ... 12345 files and directories currently installed.)\n" +
+		"#20 5.500 Unpacking curl (8.0) ...\n" +
+		"#20 DONE 6.0s\n" +
+		"postCreateCommand output\n"
+	for offset := 0; offset < len(input); offset += 11 {
+		log.Write([]byte(input[offset:min(offset+11, len(input))]))
+	}
+	log.Flush()
+	output := log.String()
+	requireLogContains(t, output, []string{"Installing feature: Example", "curl (8.0) ...", "postCreateCommand output"})
+	requireLogOmits(t, output, []string{"Reading database"})
+	log.failed = true
+	requireLogContains(t, log.String(), []string{"Reading database ... 10%"})
+}
