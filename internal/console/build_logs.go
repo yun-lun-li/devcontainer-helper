@@ -40,6 +40,10 @@ type compactBuildLog struct {
 	operationStarted time.Time
 	buildTimer       *buildLogTimer
 	containerTimer   *buildLogTimer
+	crActive         bool
+	crStep           *buildStepSummary
+	crElapsed        string
+	crTimestamp      time.Time
 }
 
 func (log *compactBuildLog) Write(data []byte) {
@@ -54,19 +58,23 @@ func (log *compactBuildLog) Write(data []byte) {
 		}
 		line := log.pending[:end]
 		rest := log.pending[end+1:]
-		if log.pending[end] == '\r' {
-			rest = strings.TrimPrefix(rest, "\n")
+		carriageReturn := log.pending[end] == '\r'
+		if carriageReturn && strings.HasPrefix(rest, "\n") {
+			rest = rest[1:]
+			carriageReturn = false
 		}
 		log.pending = rest
-		log.line(line)
+		log.line(line, carriageReturn)
 	}
 }
 
 func (log *compactBuildLog) Flush() {
 	if log.pending != "" {
-		log.line(strings.TrimSuffix(log.pending, "\r"))
+		log.line(strings.TrimSuffix(log.pending, "\r"), false)
 		log.pending = ""
 	}
+	log.crActive = false
+	log.crStep = nil
 }
 
 func buildLineTime(line string) time.Time {
@@ -82,10 +90,14 @@ func (log *compactBuildLog) event(timestamp time.Time, message string) {
 	log.entries = append(log.entries, buildLogEntry{text: fmt.Sprintf("[%s] %s", timestamp.Format("2006-01-02T15:04:05.000Z"), message)})
 }
 
-func (log *compactBuildLog) line(line string) {
+func (log *compactBuildLog) line(line string, carriageReturn bool) {
 	line = logANSISequence.ReplaceAllString(line, "")
 	plain := buildLogTimestamp.ReplaceAllString(line, "")
 	if strings.TrimSpace(plain) == "" {
+		if !carriageReturn {
+			log.crActive = false
+			log.crStep = nil
+		}
 		return
 	}
 	timestamp := buildLineTime(line)
@@ -94,6 +106,14 @@ func (log *compactBuildLog) line(line string) {
 	}
 	parts := buildLogStep.FindStringSubmatch(plain)
 	if parts == nil {
+		if log.crActive {
+			log.stepOutput(log.crStep, log.crElapsed, plain, log.crTimestamp)
+			if !carriageReturn {
+				log.crActive = false
+				log.crStep = nil
+			}
+			return
+		}
 		log.devcontainerLine(line, plain)
 		return
 	}
@@ -109,7 +129,18 @@ func (log *compactBuildLog) line(line string) {
 		step = newBuildStep(parts[3], timestamp)
 		log.steps[parts[1]] = step
 		log.entries = append(log.entries, buildLogEntry{step: step})
+		log.crActive = false
+		log.crStep = nil
 		return
+	}
+	if carriageReturn {
+		log.crActive = true
+		log.crStep = step
+		log.crElapsed = parts[2]
+		log.crTimestamp = timestamp
+	} else {
+		log.crActive = false
+		log.crStep = nil
 	}
 	log.stepOutput(step, parts[2], parts[3], timestamp)
 }
