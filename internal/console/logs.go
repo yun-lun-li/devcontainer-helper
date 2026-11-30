@@ -13,7 +13,20 @@ import (
 	"time"
 )
 
-var logANSISequence = regexp.MustCompile("\\x1b\\[[0-?]*[ -/]*[@-~]")
+var logANSISequence = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[\(\)\*\+\-\.\/][0-?@-~]|\x1b[@-Z\\-_0-9=><c]`)
+
+func stripTerminalControl(s string) string {
+	cleaned := logANSISequence.ReplaceAllString(s, "")
+	var b strings.Builder
+	b.Grow(len(cleaned))
+	for _, r := range cleaned {
+		if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
 
 type logBuffer struct {
 	buffer bytes.Buffer
@@ -31,13 +44,15 @@ func (b *logBuffer) Bytes() []byte {
 }
 
 type liveLogWriter struct {
-	mu      sync.Mutex
-	title   string
-	text    strings.Builder
-	rows    int
-	width   int
-	compact *compactBuildLog
-	raw     *logBuffer
+	mu           sync.Mutex
+	title        string
+	text         strings.Builder
+	rows         int
+	width        int
+	compact      *compactBuildLog
+	raw          *logBuffer
+	rendered     bool
+	lastRendered string
 }
 
 func (w *liveLogWriter) Write(p []byte) (int, error) {
@@ -54,9 +69,19 @@ func (w *liveLogWriter) Write(p []byte) (int, error) {
 		_, _ = w.text.Write(p)
 	}
 	if screenActive || w.compact == nil {
-		renderLogBox(w.title, w.output(), 0, true, w.rows, w.width)
+		w.renderLocked()
 	}
 	return len(p), nil
+}
+
+func (w *liveLogWriter) renderLocked() {
+	output := w.output()
+	if w.rendered && output == w.lastRendered {
+		return
+	}
+	w.rendered = true
+	w.lastRendered = output
+	renderLogBox(w.title, output, 0, true, w.rows, w.width)
 }
 
 func (w *liveLogWriter) String() string {
@@ -257,26 +282,36 @@ func renderLogBox(title, output string, start int, running bool, rows, width int
 	if running || start+pageSize > len(lines) {
 		start = max(0, len(lines)-pageSize)
 	}
-	clearScreen()
-	printDCHHeaderWidth(title, width)
-	fmt.Printf("  ╭%s╮\n", strings.Repeat("─", width-4))
+	var frame strings.Builder
+	lineEnd := "\n"
+	if screenActive {
+		frame.WriteString("\x1b[H")
+		lineEnd = "\x1b[K\n"
+	}
+	frame.WriteString(dchHeaderLine(title, width))
+	frame.WriteString(lineEnd)
+	fmt.Fprintf(&frame, "  ╭%s╮%s", strings.Repeat("─", width-4), lineEnd)
 	for i := 0; i < pageSize; i++ {
 		line := ""
 		if start+i < len(lines) {
 			line = lines[start+i]
 		}
-		fmt.Printf("  │ %-*s │\n", innerWidth, line)
+		fmt.Fprintf(&frame, "  │ %-*s │%s", innerWidth, line, lineEnd)
 	}
-	fmt.Printf("  ╰%s╯\n", strings.Repeat("─", width-4))
+	fmt.Fprintf(&frame, "  ╰%s╯%s", strings.Repeat("─", width-4), lineEnd)
 	if running {
-		fmt.Print("  Build running…")
+		frame.WriteString("  Build running…")
 	} else {
-		fmt.Print("  ↑/↓ scroll  PgUp/PgDn page  Home/End jump  Enter return")
+		frame.WriteString("  ↑/↓ scroll  PgUp/PgDn page  Home/End jump  Enter return")
 	}
+	if screenActive {
+		frame.WriteString("\x1b[K\x1b[J")
+	}
+	_, _ = fmt.Fprint(os.Stdout, frame.String())
 }
 
 func wrappedLogLines(output string, width int) []string {
-	plain := logANSISequence.ReplaceAllString(output, "")
+	plain := stripTerminalControl(output)
 	plain = strings.ReplaceAll(plain, "\r\n", "\n")
 	plain = strings.ReplaceAll(plain, "\r", "\n")
 	plain = strings.TrimRight(plain, "\n")

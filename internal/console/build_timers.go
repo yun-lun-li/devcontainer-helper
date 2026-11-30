@@ -70,5 +70,5 @@ func (w *liveLogWriter) startRefresh() func() {
 func (w *liveLogWriter) refresh() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	renderLogBox(w.title, w.output(), 0, true, w.rows, w.width)
+	w.renderLocked()
 }

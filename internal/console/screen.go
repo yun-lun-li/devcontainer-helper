@@ -51,17 +51,20 @@ func printDCHHeader(title string) {
 	printDCHHeaderWidth(title, width)
 }
 
-func printDCHHeaderWidth(title string, width int) {
+func dchHeaderLine(title string, width int) string {
 	label := " dch  /  " + title + " "
 	if len([]rune(label)) > width-2 {
 		label = string([]rune(label)[:width-3]) + "…"
 	}
 	bar := "╭─" + label + strings.Repeat("─", max(0, width-len([]rune(label))-3)) + "╮"
 	if menuColorEnabled() {
-		fmt.Printf("\x1b[1;35m%s\x1b[0m\n", bar)
-		return
+		return fmt.Sprintf("\x1b[1;35m%s\x1b[0m", bar)
 	}
-	fmt.Println(bar)
+	return bar
+}
+
+func printDCHHeaderWidth(title string, width int) {
+	fmt.Println(dchHeaderLine(title, width))
 }
 
 func screenNotice(title string, message string) {

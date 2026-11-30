@@ -58,3 +58,47 @@ func TestWrappedLogLinesOmitsTrailingEmptyLine(t *testing.T) {
 		t.Errorf("empty output produced %d lines", len(lines))
 	}
 }
+
+func TestWrappedLogLinesStripsNonCSITerminalControl(t *testing.T) {
+	input := "\x1b]0;Installing...\x07\x1bc\x1b(Bhello\x08 \x1b]8;;https://example.com\x1b\\world\x1b]8;;\x1b\\\x0c\x00\n"
+	lines := wrappedLogLines(input, 80)
+	if len(lines) != 1 || lines[0] != "hello world" {
+		t.Fatalf("wrappedLogLines() = %q, want [hello world]", lines)
+	}
+}
+
+func TestRenderLogBoxUpdatesInPlaceWithoutFullScreenClear(t *testing.T) {
+	reader, file, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	original, active := os.Stdout, screenActive
+	os.Stdout, screenActive = file, true
+	defer func() { os.Stdout, screenActive = original, active }()
+
+	writer := &liveLogWriter{title: "devcontainer up", rows: 10, width: 60, compact: &compactBuildLog{}}
+	_, _ = writer.Write([]byte("#1 [stage 1/1] RUN install\n"))
+	// Hidden build line should not trigger a redundant redraw.
+	_, _ = writer.Write([]byte("#1 0.1 hidden noise\n"))
+	_, _ = writer.Write([]byte("postCreateCommand step 1\n"))
+	file.Close()
+
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := string(output)
+	if strings.Contains(rendered, "\x1b[2J") {
+		t.Fatalf("renderLogBox emitted full-screen clear sequence: %q", rendered)
+	}
+	if !strings.Contains(rendered, "\x1b[H") {
+		t.Fatalf("renderLogBox missing cursor-home sequence: %q", rendered)
+	}
+	if count := strings.Count(rendered, "\x1b[H"); count != 2 {
+		t.Fatalf("expected 2 renders (skipping hidden line), got %d", count)
+	}
+	if !strings.Contains(rendered, "postCreateCommand step 1") {
+		t.Fatalf("final render missing postCreateCommand output: %q", rendered)
+	}
+}

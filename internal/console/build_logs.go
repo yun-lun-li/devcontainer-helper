@@ -91,7 +91,7 @@ func (log *compactBuildLog) event(timestamp time.Time, message string) {
 }
 
 func (log *compactBuildLog) line(line string, carriageReturn bool) {
-	line = logANSISequence.ReplaceAllString(line, "")
+	line = stripTerminalControl(line)
 	plain := buildLogTimestamp.ReplaceAllString(line, "")
 	if strings.TrimSpace(plain) == "" {
 		if !carriageReturn {
