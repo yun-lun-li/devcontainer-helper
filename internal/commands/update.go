@@ -4,10 +4,10 @@ import (
 	"archive/tar"
 	"bufio"
 	"compress/gzip"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,13 +16,13 @@ import (
 	"time"
 )
 
-const releaseAPI = "https://api.github.com/repos/yun-lun-li/devcontainer-helper/releases/latest"
+var latestReleaseURL = "https://github.com/yun-lun-li/devcontainer-helper/releases/latest"
 
 // version is set for release builds. Source builds report "dev".
 var version = "dev"
 
 type githubRelease struct {
-	TagName string `json:"tag_name"`
+	TagName string
 }
 
 func update() error {
@@ -31,6 +31,10 @@ func update() error {
 	if err != nil {
 		return err
 	}
+	return installRelease(release)
+}
+
+func installRelease(release githubRelease) error {
 	if normalizeVersion(version) == normalizeVersion(release.TagName) {
 		fmt.Printf("dch %s is already up to date\n", normalizeVersion(version))
 		return nil
@@ -131,31 +135,54 @@ func update() error {
 func latestRelease(timeout time.Duration) (githubRelease, error) {
 	var release githubRelease
 	if err := withSpinner("Checking for the latest dch release", func() error {
-		client := &http.Client{Timeout: timeout}
-		request, err := http.NewRequest(http.MethodGet, releaseAPI, nil)
+		client := &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		request, err := http.NewRequest(http.MethodGet, latestReleaseURL, nil)
 		if err != nil {
 			return err
 		}
-		request.Header.Set("Accept", "application/vnd.github+json")
 		response, err := client.Do(request)
 		if err != nil {
 			return fmt.Errorf("could not check the latest release: %w", err)
 		}
 		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
+		if response.StatusCode < 300 || response.StatusCode >= 400 {
 			return fmt.Errorf("could not check the latest release: GitHub returned %s", response.Status)
 		}
-		if err := json.NewDecoder(response.Body).Decode(&release); err != nil {
-			return fmt.Errorf("could not read latest release information: %w", err)
+		tag, err := releaseTagFromLocation(response.Header.Get("Location"))
+		if err != nil {
+			return err
 		}
-		if release.TagName == "" {
-			return fmt.Errorf("latest release did not include a version tag")
-		}
+		release.TagName = tag
 		return nil
 	}); err != nil {
 		return githubRelease{}, err
 	}
 	return release, nil
+}
+
+func releaseTagFromLocation(location string) (string, error) {
+	if strings.TrimSpace(location) == "" {
+		return "", fmt.Errorf("latest release redirect did not include a location")
+	}
+	parsed, err := url.Parse(location)
+	if err != nil {
+		return "", fmt.Errorf("could not parse latest release location: %w", err)
+	}
+	const marker = "/releases/tag/"
+	_, after, ok := strings.Cut(parsed.Path, marker)
+	if !ok {
+		return "", fmt.Errorf("latest release redirect did not include a version tag")
+	}
+	tag := strings.Trim(after, "/")
+	if tag == "" || strings.Contains(tag, "/") {
+		return "", fmt.Errorf("latest release redirect did not include a version tag")
+	}
+	return tag, nil
 }
 
 func checkForStartupUpdate() {
@@ -182,7 +209,7 @@ func checkForStartupUpdate() {
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes") {
-		if err := update(); err != nil {
+		if err := installRelease(release); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 		}
 	}
