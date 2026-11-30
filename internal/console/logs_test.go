@@ -102,3 +102,36 @@ func TestRenderLogBoxUpdatesInPlaceWithoutFullScreenClear(t *testing.T) {
 		t.Fatalf("final render missing postCreateCommand output: %q", rendered)
 	}
 }
+
+func TestRenderStyledLogBoxColorsRunningWhiteAndDoneGray(t *testing.T) {
+	var log compactBuildLog
+	log.Write([]byte("[2026-11-28T15:00:00Z] #1 [stage 1/1] RUN install\n" +
+		"[2026-11-28T15:00:01Z] #1 0.1 Feature : DoneFeature\n#1 0.1 ====\n" +
+		"[2026-11-28T15:00:03Z] #1 DONE 2.0s\n" +
+		"[2026-11-28T15:00:04Z] #2 [stage 2/2] RUN install2\n" +
+		"[2026-11-28T15:00:04Z] #2 0.1 Feature : RunningFeature\n#2 0.1 ====\n"))
+
+	reader, file, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	original := os.Stdout
+	os.Stdout = file
+	defer func() { os.Stdout = original }()
+
+	renderStyledLogBox("devcontainer up", log.StyledLines(), 0, true, true, 12, 90)
+	file.Close()
+
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := string(output)
+	if !strings.Contains(rendered, "\x1b[90m[2026-11-28T15:00:01.000Z] Installing feature: DoneFeature (2s)") {
+		t.Fatalf("finished feature should render in gray:\n%q", rendered)
+	}
+	if !strings.Contains(rendered, "\x1b[97m[2026-11-28T15:00:04.000Z] Installing feature: RunningFeature") {
+		t.Fatalf("running feature should render in white:\n%q", rendered)
+	}
+}

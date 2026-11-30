@@ -75,19 +75,26 @@ func (w *liveLogWriter) Write(p []byte) (int, error) {
 }
 
 func (w *liveLogWriter) renderLocked() {
-	output := w.output()
-	if w.rendered && output == w.lastRendered {
+	lines := w.styledLines()
+	signature := styledLinesSignature(lines)
+	if w.rendered && signature == w.lastRendered {
 		return
 	}
 	w.rendered = true
-	w.lastRendered = output
-	renderLogBox(w.title, output, 0, true, w.rows, w.width)
+	w.lastRendered = signature
+	renderStyledLogBox(w.title, lines, 0, true, menuColorEnabled(), w.rows, w.width)
 }
 
 func (w *liveLogWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.output()
+}
+
+func (w *liveLogWriter) StyledLines() []styledLogLine {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.styledLines()
 }
 
 func (w *liveLogWriter) Flush() {
@@ -103,6 +110,39 @@ func (w *liveLogWriter) output() string {
 		return w.compact.String()
 	}
 	return w.text.String()
+}
+
+func (w *liveLogWriter) styledLines() []styledLogLine {
+	if w.compact != nil {
+		return w.compact.StyledLines()
+	}
+	return plainStyledLines(w.text.String())
+}
+
+func plainStyledLines(output string) []styledLogLine {
+	plain := stripTerminalControl(output)
+	plain = strings.ReplaceAll(plain, "\r\n", "\n")
+	plain = strings.ReplaceAll(plain, "\r", "\n")
+	plain = strings.TrimRight(plain, "\n")
+	if plain == "" {
+		return nil
+	}
+	parts := strings.Split(plain, "\n")
+	lines := make([]styledLogLine, len(parts))
+	for i, part := range parts {
+		lines[i] = styledLogLine{text: part}
+	}
+	return lines
+}
+
+func styledLinesSignature(lines []styledLogLine) string {
+	var b strings.Builder
+	for _, line := range lines {
+		b.WriteByte(byte('0' + line.style))
+		b.WriteString(line.text)
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 // runDevcontainerWithLogs streams build output into a bounded, bordered viewport.
@@ -130,7 +170,7 @@ func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()
 			}
 		}
 	}
-	showLogs(title, []byte(writer.String()))
+	showStyledLogs(title, writer.StyledLines(), []byte(writer.String()))
 	return err
 }
 
@@ -168,17 +208,21 @@ func runLoggedCommand(cmd *exec.Cmd, writer *liveLogWriter, onExit func(), befor
 
 // showLogs keeps the application bar fixed and scrolls only the bordered log box.
 func showLogs(title string, output []byte) {
+	showStyledLogs(title, plainStyledLines(string(output)), output)
+}
+
+func showStyledLogs(title string, styled []styledLogLine, plain []byte) {
 	if !screenActive || !terminalInput() || !terminalOutput() {
-		fmt.Print(string(output))
+		fmt.Print(string(plain))
 		return
 	}
 	original, err := runStty("-g")
 	if err != nil {
-		fmt.Print(string(output))
+		fmt.Print(string(plain))
 		return
 	}
 	if _, err := runStty("-echo", "-icanon", "min", "1", "time", "0"); err != nil {
-		fmt.Print(string(output))
+		fmt.Print(string(plain))
 		return
 	}
 	defer runStty(strings.TrimSpace(string(original)))
@@ -188,12 +232,12 @@ func showLogs(title string, output []byte) {
 	if pageSize < 1 {
 		pageSize = 1
 	}
-	lines := wrappedLogLines(string(output), width)
+	lines := wrapStyledLogLines(styled, width)
 	start := len(lines) - pageSize
 	if start < 0 {
 		start = 0
 	}
-	render := func() { renderLogBox(title, string(output), start, false, rows, width) }
+	render := func() { renderStyledLogBox(title, styled, start, false, menuColorEnabled(), rows, width) }
 	render()
 	for {
 		b, err := readTTYByte(inputTTYReader{}, 0, nil)
@@ -267,6 +311,10 @@ func showLogs(title string, output []byte) {
 }
 
 func renderLogBox(title, output string, start int, running bool, rows, width int) {
+	renderStyledLogBox(title, plainStyledLines(output), start, running, menuColorEnabled(), rows, width)
+}
+
+func renderStyledLogBox(title string, rawLines []styledLogLine, start int, running, color bool, rows, width int) {
 	if rows < 8 {
 		rows = 8
 	}
@@ -278,7 +326,7 @@ func renderLogBox(title, output string, start int, running bool, rows, width int
 	if pageSize < 1 {
 		pageSize = 1
 	}
-	lines := wrappedLogLines(output, width)
+	lines := wrapStyledLogLines(rawLines, width)
 	if running || start+pageSize > len(lines) {
 		start = max(0, len(lines)-pageSize)
 	}
@@ -292,11 +340,12 @@ func renderLogBox(title, output string, start int, running bool, rows, width int
 	frame.WriteString(lineEnd)
 	fmt.Fprintf(&frame, "  ╭%s╮%s", strings.Repeat("─", width-4), lineEnd)
 	for i := 0; i < pageSize; i++ {
-		line := ""
+		var line styledLogLine
 		if start+i < len(lines) {
 			line = lines[start+i]
 		}
-		fmt.Fprintf(&frame, "  │ %-*s │%s", innerWidth, line, lineEnd)
+		padded := fmt.Sprintf("%-*s", innerWidth, line.text)
+		fmt.Fprintf(&frame, "  │ %s │%s", styleLogText(padded, line.style, color), lineEnd)
 	}
 	fmt.Fprintf(&frame, "  ╰%s╯%s", strings.Repeat("─", width-4), lineEnd)
 	if running {
@@ -310,30 +359,56 @@ func renderLogBox(title, output string, start int, running bool, rows, width int
 	_, _ = fmt.Fprint(os.Stdout, frame.String())
 }
 
+func styleLogText(text string, style logLineStyle, color bool) string {
+	if !color {
+		return text
+	}
+	switch style {
+	case logStyleRunning:
+		return "\x1b[97m" + text + "\x1b[0m"
+	case logStyleDone:
+		return "\x1b[90m" + text + "\x1b[0m"
+	default:
+		return text
+	}
+}
+
 func wrappedLogLines(output string, width int) []string {
-	plain := stripTerminalControl(output)
-	plain = strings.ReplaceAll(plain, "\r\n", "\n")
-	plain = strings.ReplaceAll(plain, "\r", "\n")
-	plain = strings.TrimRight(plain, "\n")
-	if plain == "" {
+	wrapped := wrapStyledLogLines(plainStyledLines(output), width)
+	if len(wrapped) == 0 {
 		return nil
 	}
-	lines := strings.Split(plain, "\n")
+	lines := make([]string, len(wrapped))
+	for i, line := range wrapped {
+		lines[i] = line.text
+	}
+	return lines
+}
+
+func wrapStyledLogLines(lines []styledLogLine, width int) []styledLogLine {
+	if len(lines) == 0 {
+		return nil
+	}
 	inner := width - 6
 	if inner < 20 {
 		inner = 20
 	}
-	wrapped := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.ReplaceAll(line, "\t", "    ")
-		runes := []rune(line)
-		if len(runes) == 0 {
-			wrapped = append(wrapped, "")
-		}
-		for len(runes) > 0 {
-			n := min(inner, len(runes))
-			wrapped = append(wrapped, string(runes[:n]))
-			runes = runes[n:]
+	wrapped := make([]styledLogLine, 0, len(lines))
+	for _, entry := range lines {
+		text := stripTerminalControl(entry.text)
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		text = strings.ReplaceAll(text, "\r", "\n")
+		for _, part := range strings.Split(text, "\n") {
+			part = strings.ReplaceAll(part, "\t", "    ")
+			runes := []rune(part)
+			if len(runes) == 0 {
+				wrapped = append(wrapped, styledLogLine{style: entry.style})
+			}
+			for len(runes) > 0 {
+				n := min(inner, len(runes))
+				wrapped = append(wrapped, styledLogLine{text: string(runes[:n]), style: entry.style})
+				runes = runes[n:]
+			}
 		}
 	}
 	return wrapped

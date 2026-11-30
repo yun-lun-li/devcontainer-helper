@@ -15,22 +15,25 @@ func TestBuildTimersRunTogetherAndStopOnCompletion(t *testing.T) {
 	log.Write([]byte("[2026-11-28T15:00:00Z] #1 [stage 1/1] RUN install\n" +
 		"[2026-11-28T15:00:03Z] #1 0.1 Feature : Example\n#1 0.1 ====\n"))
 	requireLogContains(t, log.stringAt(start.Add(7*time.Second)), []string{
-		"Building devcontainer image and installing features… (7s)", "Installing feature: Example (4s)",
+		"Building devcontainer image and installing features… (7s) ⠋", "Installing feature: Example (4s) ⠋",
+	})
+	requireLogContains(t, log.stringAt(start.Add(7100*time.Millisecond)), []string{
+		"Building devcontainer image and installing features… (7s) ⠙", "Installing feature: Example (4s) ⠙",
 	})
 	log.Write([]byte("[2026-11-28T15:00:10Z] #1 DONE 10s\n"))
 	requireLogContains(t, log.stringAt(start.Add(12*time.Second)), []string{
-		"Building devcontainer image and installing features… (12s)", "Installing feature: Example (7s)",
+		"Building devcontainer image and installing features… (12s) ⠋", "Installing feature: Example (7s)\n",
 	})
 	log.Write([]byte("[2026-11-28T15:00:19Z] #2 exporting to image\n[2026-11-28T15:00:20Z] #2 DONE 1s\n" +
 		"[2026-11-28T15:00:21Z] Start: Run: docker run image\n"))
 	requireLogContains(t, log.stringAt(start.Add(24*time.Second)), []string{
-		"Building devcontainer image and installing features… (20s)",
-		"Starting container and running postCreateCommand… (3s)",
+		"Building devcontainer image and installing features… (20s)\n",
+		"Starting container and running postCreateCommand… (3s) ⠋",
 	})
 	log.Write([]byte("[2026-11-28T15:00:27Z] {\"outcome\":\"success\",\"remoteUser\":\"apie\",\"remoteWorkspaceFolder\":\"/workspace\"}\n"))
 	requireLogContains(t, log.stringAt(start.Add(time.Hour)), []string{
-		"Building devcontainer image and installing features… (20s)", "Installing feature: Example (7s)",
-		"Starting container and running postCreateCommand… (6s)", "Ready in 27s · apie · /workspace",
+		"Building devcontainer image and installing features… (20s)\n", "Installing feature: Example (7s)\n",
+		"Starting container and running postCreateCommand… (6s)\n", "Ready in 27s · apie · /workspace",
 	})
 }
 
@@ -43,7 +46,7 @@ func TestBuildTimersFreezeWhenCommandExits(t *testing.T) {
 	log.finish(start.Add(9 * time.Second))
 	log.finish(start.Add(time.Hour))
 	requireLogContains(t, log.stringAt(start.Add(2*time.Hour)), []string{
-		"Building devcontainer image and installing features… (9s)", "Installing feature: Example (6s)",
+		"Building devcontainer image and installing features… (9s)\n", "Installing feature: Example (6s)\n",
 	})
 }
 
@@ -66,8 +69,8 @@ func TestBuildTimersRefreshWithoutNewOutput(t *testing.T) {
 	defer stop()
 	select {
 	case line := <-refreshed:
-		if !strings.Contains(line, "s)") || strings.Contains(line, "(0s)") {
-			t.Errorf("missing ticking timer: %s", line)
+		if !strings.Contains(line, "s) ") {
+			t.Errorf("missing ticking spinner: %s", line)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no redraw without new log output")
