@@ -42,8 +42,8 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 	title := "devcontainer " + action
 	command := "$ devcontainer " + strings.Join(args, " ") + "\n\n"
 	cmd := exec.Command("devcontainer", args...)
-	cmd.Stdin = os.Stdin
 	if args[0] == "exec" || (!screenActive && before == nil && args[0] != "up") {
+		cmd.Stdin = os.Stdin
 		screenHeading(title)
 		fmt.Print(command)
 		cmd.Stdout = os.Stdout

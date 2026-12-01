@@ -201,6 +201,9 @@ func runLoggedCommand(cmd *exec.Cmd, writer *liveLogWriter, onExit func(), befor
 			_, _ = writer.raw.Write(initialization.Bytes())
 		}
 	}
+	if cmd.Stdin == os.Stdin {
+		cmd.Stdin = nil
+	}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	return cmd.Run()

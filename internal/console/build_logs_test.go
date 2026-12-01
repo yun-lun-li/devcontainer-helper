@@ -115,3 +115,23 @@ func TestDevcontainerLogsShowCommandFailure(t *testing.T) {
 	}
 	requireLogContains(t, string(output), []string{"permission denied", "exit status 7"})
 }
+
+func TestDevcontainerLogsDetachStandardInput(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	original := os.Stdout
+	os.Stdout = file
+	defer func() { os.Stdout = original }()
+
+	cmd := exec.Command("sh", "-c", "cat")
+	cmd.Stdin = os.Stdin
+	if err := runDevcontainerWithLogs(cmd, "up", "$ up\n", nil, nil); err != nil {
+		t.Fatalf("runDevcontainerWithLogs failed: %v", err)
+	}
+	if cmd.Stdin != nil {
+		t.Fatalf("cmd.Stdin was not detached: %v", cmd.Stdin)
+	}
+}
