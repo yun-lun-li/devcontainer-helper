@@ -61,12 +61,12 @@ func projectWorkspaceFolder(p Project) (string, error) {
 
 func invokeDockerExec(containerID, user, workdir string) error {
 	args := []string{"exec", "-u", user, "-w", workdir, "-it", containerID, "/bin/sh", "-c", "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi"}
-	screenHeading("docker exec")
+	restoreScreen := suspendScreen()
+	defer restoreScreen()
 	fmt.Printf("$ docker %s\n\n", strings.Join(args, " "))
 	cmd := exec.Command("docker", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := cmd.Run()
-	screenWait()
 	if err != nil {
 		return fmt.Errorf("docker exec failed: %w", err)
 	}
