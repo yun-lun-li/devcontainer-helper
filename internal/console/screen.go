@@ -32,6 +32,16 @@ func stopScreen() {
 	}
 }
 
+func suspendScreen() func() {
+	if !screenActive {
+		return func() {}
+	}
+	stopScreen()
+	return func() {
+		startScreen()
+	}
+}
+
 func clearScreen() {
 	if screenActive {
 		fmt.Print("\x1b[H\x1b[2J")

@@ -43,8 +43,13 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 	command := "$ devcontainer " + strings.Join(args, " ") + "\n\n"
 	cmd := exec.Command("devcontainer", args...)
 	if args[0] == "exec" || (!screenActive && before == nil && args[0] != "up") {
+		if args[0] == "exec" {
+			restoreScreen := suspendScreen()
+			defer restoreScreen()
+		} else {
+			screenHeading(title)
+		}
 		cmd.Stdin = os.Stdin
-		screenHeading(title)
 		fmt.Print(command)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -52,7 +57,9 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 		if cleanup != nil {
 			cleanup()
 		}
-		screenWait()
+		if args[0] != "exec" {
+			screenWait()
+		}
 		if args[0] == "exec" && isInterruptedCommand(err) {
 			return nil
 		}
