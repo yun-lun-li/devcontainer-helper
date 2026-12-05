@@ -157,6 +157,72 @@ func SetLocalFeature(project, feature string, options map[string]any) error {
 	return writeLocalConfig(path, updated)
 }
 
+// EnsureLocalContainerName adds "--name <name>" to runArgs in devcontainer.local.json
+// when neither devcontainer.json nor devcontainer.local.json already sets --name.
+func EnsureLocalContainerName(project, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	merged, err := MergedDevcontainerConfig(project)
+	if err != nil {
+		return err
+	}
+	var mergedCfg struct {
+		RunArgs []string `json:"runArgs"`
+	}
+	if err := json.Unmarshal(merged, &mergedCfg); err != nil {
+		return fmt.Errorf("decode merged devcontainer runArgs: %w", err)
+	}
+	for _, arg := range mergedCfg.RunArgs {
+		if arg == "--name" || strings.HasPrefix(arg, "--name=") {
+			return nil
+		}
+	}
+
+	path := filepath.Join(project, ".devcontainer", "devcontainer.local.json")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		data, err = []byte("{}\n"), nil
+	}
+	if err != nil {
+		return err
+	}
+	updated, err := editLocalRunArgsContainerName(data, name)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return writeLocalConfig(path, updated)
+}
+
+func editLocalRunArgsContainerName(data []byte, name string) ([]byte, error) {
+	properties, clean, err := jsonProperties(data)
+	if err != nil {
+		return nil, err
+	}
+	indent := jsonIndentUnit(data, properties)
+	var runArgs []any
+	for _, property := range properties {
+		if property.name != "runArgs" {
+			continue
+		}
+		if err := json.Unmarshal(clean[property.valueStart:property.end], &runArgs); err != nil {
+			return nil, fmt.Errorf("runArgs: %w", err)
+		}
+		break
+	}
+	runArgs = append(runArgs, "--name", name)
+	encoded, err := encodeJSONValue(runArgs)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := editJSONProperty(data, "runArgs", encoded)
+	if err != nil {
+		return nil, err
+	}
+	return formatJSONC(updated, indent)
+}
+
 func editLocalFeature(data []byte, feature string, options map[string]any) ([]byte, error) {
 	properties, _, err := jsonProperties(data)
 	if err != nil {

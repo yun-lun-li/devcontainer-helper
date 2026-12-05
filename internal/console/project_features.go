@@ -126,7 +126,7 @@ func toggleHerdr(p Project, enabled bool, machineName string) error {
 	if err != nil {
 		return err
 	}
-	return features.EnableHerdr(p.Path, value)
+	return features.EnableHerdr(p.Path, value, defaultName)
 }
 
 func promptHerdrMachineName(defaultName string) (string, error) {

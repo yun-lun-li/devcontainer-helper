@@ -180,3 +180,75 @@ func TestEditLocalFeatureRemoveMissingFeatureWithoutFeaturesKey(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", data, want)
 	}
 }
+
+func TestEnsureLocalContainerName(t *testing.T) {
+	t.Run("adds when missing", func(t *testing.T) {
+		project := t.TempDir()
+		dir := filepath.Join(project, ".devcontainer")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "devcontainer.json"), []byte(`{"runArgs":[]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := EnsureLocalContainerName(project, "demo-1234"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "devcontainer.local.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"--name"`) || !strings.Contains(string(data), `"demo-1234"`) {
+			t.Fatalf("expected --name in devcontainer.local.json, got:\n%s", data)
+		}
+	})
+
+	t.Run("appends to existing local runArgs", func(t *testing.T) {
+		project := t.TempDir()
+		dir := filepath.Join(project, ".devcontainer")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "devcontainer.json"), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "devcontainer.local.json"), []byte(`{"runArgs":["--init"]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := EnsureLocalContainerName(project, "demo-1234"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "devcontainer.local.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			RunArgs []string `json:"runArgs"`
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(cfg.RunArgs, " ") != "--init --name demo-1234" {
+			t.Fatalf("runArgs = %v", cfg.RunArgs)
+		}
+	})
+
+	t.Run("preserves existing base or local --name", func(t *testing.T) {
+		for _, base := range []string{`{"runArgs":["--name","existing"]}`, `{"runArgs":["--name=existing"]}`} {
+			project := t.TempDir()
+			dir := filepath.Join(project, ".devcontainer")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "devcontainer.json"), []byte(base), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := EnsureLocalContainerName(project, "demo-1234"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "devcontainer.local.json")); !os.IsNotExist(err) {
+				t.Fatalf("should not write local config when base already sets --name: %v", err)
+			}
+		}
+	})
+}

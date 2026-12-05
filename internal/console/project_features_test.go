@@ -99,7 +99,7 @@ func TestProjectFeaturesMenuCancelHerdrDoesNotWriteSettings(t *testing.T) {
 
 func TestFinalizeProjectFeaturesRegistersHerdrMachine(t *testing.T) {
 	project := newFeatureMenuProject(t)
-	if err := features.EnableHerdr(project.Path, "demo-machine"); err != nil {
+	if err := features.EnableHerdr(project.Path, "demo-machine", "my-dev-ctr"); err != nil {
 		t.Fatal(err)
 	}
 	binDir := t.TempDir()

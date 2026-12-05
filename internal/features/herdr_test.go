@@ -19,12 +19,19 @@ func TestHerdrEnableDisableAndRefresh(t *testing.T) {
 		t.Fatalf("initial settings = (%v, %q, %v), want (false, \"\", nil)", enabled, name, err)
 	}
 
-	if err := features.EnableHerdr(project, "my-devbox"); err != nil {
+	if err := features.EnableHerdr(project, "my-devbox", "my-devbox-ctr"); err != nil {
 		t.Fatal(err)
 	}
 	enabled, name, err = features.HerdrSettings(project)
 	if err != nil || !enabled || name != "my-devbox" {
 		t.Fatalf("enabled settings = (%v, %q, %v), want (true, \"my-devbox\", nil)", enabled, name, err)
+	}
+	localConfig, err := os.ReadFile(filepath.Join(project, ".devcontainer", "devcontainer.local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(localConfig), `"--name"`) || !strings.Contains(string(localConfig), `"my-devbox-ctr"`) {
+		t.Fatalf("expected --name in devcontainer.local.json, got:\n%s", localConfig)
 	}
 
 	installScript := filepath.Join(project, ".devcontainer", ".dch", "features", "herdr", "install.sh")
