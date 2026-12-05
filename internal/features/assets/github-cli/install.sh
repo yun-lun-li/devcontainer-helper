@@ -1,31 +1,29 @@
 #!/bin/sh
 set -eu
 
-if ! command -v curl >/dev/null 2>&1; then
-    echo 'The GitHub host-pass Feature requires curl in the container.' >&2
-    exit 1
-fi
-if ! command -v git >/dev/null 2>&1; then
-    echo 'The GitHub host-pass Feature requires git in the container.' >&2
-    exit 1
-fi
-
-if ! command -v gh >/dev/null 2>&1; then
+if ! command -v curl >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1 || ! command -v gh >/dev/null 2>&1; then
     if command -v apk >/dev/null 2>&1; then
-        apk add --no-cache github-cli
+        apk add --no-cache curl git github-cli
     elif command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get update
-        apt-get install -y --no-install-recommends gh
+        apt-get install -y --no-install-recommends curl git gh
     elif command -v dnf >/dev/null 2>&1; then
-        dnf install -y gh
+        dnf install -y curl git gh
     elif command -v yum >/dev/null 2>&1; then
-        yum install -y gh
+        yum install -y curl git gh
     else
-        echo 'Install gh in the container image; supported package managers are apk, apt-get, dnf, and yum.' >&2
+        echo 'Install curl, git, and gh in the container image; supported package managers are apk, apt-get, dnf, and yum.' >&2
         exit 1
     fi
 fi
+
+for command_name in curl git gh; do
+    if ! command -v "$command_name" >/dev/null 2>&1; then
+        echo "The GitHub host-pass Feature requires $command_name in the container." >&2
+        exit 1
+    fi
+done
 
 install -d /usr/local/lib/dch-github-auth /usr/local/bin
 install -m 0755 gh-wrapper.sh /usr/local/lib/dch-github-auth/gh
