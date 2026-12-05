@@ -131,7 +131,7 @@ func toggleHerdr(p Project, enabled bool, machineName string) error {
 
 func promptHerdrMachineName(defaultName string) (string, error) {
 	screenHeading("Herdr (herdr-core)")
-	fmt.Println("Installs herdr-core (hc) in the container and registers it as a machine on the host on Start/Build.")
+	fmt.Println("Installs herdr-core (hc) and the herdr-core agent skill in the container, and registers it as a machine on the host on Start/Build.")
 	fmt.Println("Requires herdr-core (hc) on the host. Uses remoteUser/containerUser, or Docker's default user.")
 	fmt.Printf("Host machine name [%s] (q to cancel): ", defaultName)
 	line, err := input.ReadString('\n')
