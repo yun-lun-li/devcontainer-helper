@@ -21,9 +21,14 @@ func projectFeatures(p Project) error {
 		if err != nil {
 			return err
 		}
+		herdrEnabled, herdrMachine, err := features.HerdrSettings(p.Path)
+		if err != nil {
+			return err
+		}
 		label := githubFeatureLabel(enabled, entry)
+		herdrLabel := herdrFeatureLabel(herdrEnabled, herdrMachine, projectContainerName(p))
 		clis := features.SupportedCLIs()
-		labels, checked, err := cliFeatureChoices(p.Path, clis, label, enabled)
+		labels, checked, err := cliFeatureChoices(p.Path, clis, label, enabled, herdrLabel, herdrEnabled)
 		if err != nil {
 			return err
 		}
@@ -34,7 +39,7 @@ func projectFeatures(p Project) error {
 		if err != nil {
 			return err
 		}
-		if err := applyFeatureChoice(p, clis, checked, selected, entry); err != nil {
+		if err := applyFeatureChoice(p, clis, checked, selected, entry, herdrMachine); err != nil {
 			if errors.Is(err, errCancelled) {
 				continue
 			}
@@ -52,7 +57,19 @@ func githubFeatureLabel(enabled bool, entry string) string {
 	return label
 }
 
-func cliFeatureChoices(project string, clis []features.CLI, githubLabel string, githubEnabled bool) ([]string, []bool, error) {
+func herdrFeatureLabel(enabled bool, machineName, defaultName string) string {
+	label := "Herdr (herdr-core)"
+	if enabled {
+		name := machineName
+		if name == "" {
+			name = defaultName
+		}
+		label += "  (" + name + ")"
+	}
+	return label
+}
+
+func cliFeatureChoices(project string, clis []features.CLI, githubLabel string, githubEnabled bool, herdrLabel string, herdrEnabled bool) ([]string, []bool, error) {
 	labels, checked := []string{githubLabel}, []bool{githubEnabled}
 	for _, cli := range clis {
 		enabled, err := cli.Enabled(project)
@@ -62,10 +79,13 @@ func cliFeatureChoices(project string, clis []features.CLI, githubLabel string, 
 		labels = append(labels, cli.Name)
 		checked = append(checked, enabled)
 	}
+	labels = append(labels, herdrLabel)
+	checked = append(checked, herdrEnabled)
 	return labels, checked, nil
 }
 
-func applyFeatureChoice(p Project, clis []features.CLI, checked, selected []bool, entry string) error {
+func applyFeatureChoice(p Project, clis []features.CLI, checked, selected []bool, entry, herdrMachine string) error {
+	herdrIndex := len(clis) + 1
 	for i, enabled := range selected {
 		if enabled == checked[i] {
 			continue
@@ -73,9 +93,62 @@ func applyFeatureChoice(p Project, clis []features.CLI, checked, selected []bool
 		if i == 0 {
 			return toggleGitHubCLI(p, checked[0], entry)
 		}
+		if i == herdrIndex {
+			return toggleHerdr(p, checked[herdrIndex], herdrMachine)
+		}
 		return clis[i-1].SetEnabled(p.Path, enabled)
 	}
 	return nil
+}
+
+func toggleHerdr(p Project, enabled bool, machineName string) error {
+	defaultName := projectContainerName(p)
+	if enabled {
+		if err := features.DisableHerdr(p.Path); err != nil {
+			return err
+		}
+		name := machineName
+		if name == "" {
+			name = defaultName
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := features.RemoveHerdrMachine(ctx, name); err != nil {
+			return fmt.Errorf("Feature disabled in local config, but removing its host Herdr machine failed: %w", err)
+		}
+		return nil
+	}
+	suggested := machineName
+	if suggested == "" {
+		suggested = defaultName
+	}
+	value, err := promptHerdrMachineName(suggested)
+	if err != nil {
+		return err
+	}
+	return features.EnableHerdr(p.Path, value)
+}
+
+func promptHerdrMachineName(defaultName string) (string, error) {
+	screenHeading("Herdr (herdr-core)")
+	fmt.Println("Installs herdr-core (hc) in the container and registers it as a machine on the host on Start/Build.")
+	fmt.Println("Requires herdr-core (hc) on the host. Uses remoteUser/containerUser, or Docker's default user.")
+	fmt.Printf("Host machine name [%s] (q to cancel): ", defaultName)
+	line, err := input.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	line = strings.TrimSpace(line)
+	if line == "q" || (line == "" && errors.Is(err, io.EOF)) {
+		return "", errCancelled
+	}
+	if line == "" {
+		line = defaultName
+	}
+	if err := features.ValidateHerdrMachineName(line); err != nil {
+		return "", err
+	}
+	return line, nil
 }
 
 func toggleGitHubCLI(p Project, enabled bool, entry string) error {

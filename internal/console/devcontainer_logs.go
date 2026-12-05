@@ -28,7 +28,7 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 		log.entries[len(log.entries)-1].important = true
 		hidden = true
 	}
-	important := isBuildError(trimmed) || strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "Full log:")
+	important := isBuildError(trimmed) || strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "Full log:") || strings.HasPrefix(trimmed, "Herdr machine ")
 	var phase *buildLogTimer
 	if !hidden && log.containerTimer.running() {
 		phase = log.containerTimer

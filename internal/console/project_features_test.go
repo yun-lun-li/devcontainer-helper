@@ -34,6 +34,118 @@ func TestProjectFeaturesMenuEnablesAndDisables(t *testing.T) {
 	}
 }
 
+func TestProjectFeaturesMenuEnablesAndDisablesHerdr(t *testing.T) {
+	project := newFeatureMenuProject(t)
+	binDir := t.TempDir()
+	logFile := filepath.Join(binDir, "herdr.log")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"" + logFile + "\"\n" +
+		"if [ \"$1\" = \"machine\" ] && [ \"$2\" = \"ls\" ]; then\n" +
+		"  printf '[{\"name\":\"custom-box\"}]'\n" +
+		"fi\n"
+	if err := os.WriteFile(filepath.Join(binDir, "herdr-core"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	herdrNumber := len(features.SupportedCLIs()) + 2
+	output, err := runFeatureMenu(t, project, fmt.Sprintf("%d\ncustom-box\nq\n", herdrNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, name, err := features.HerdrSettings(project.Path)
+	if err != nil || !enabled || name != "custom-box" {
+		t.Fatalf("HerdrSettings = (%v, %q, %v), want (true, \"custom-box\", nil)", enabled, name, err)
+	}
+	if !strings.Contains(output, "[x] Herdr (herdr-core)  (custom-box)") {
+		t.Fatalf("missing enabled status: %s", output)
+	}
+
+	output, err = runFeatureMenu(t, project, fmt.Sprintf("%d\nq\n", herdrNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, _, err = features.HerdrSettings(project.Path)
+	if err != nil || enabled {
+		t.Fatalf("Herdr still enabled: %v, %v", enabled, err)
+	}
+	if !strings.Contains(output, "[ ] Herdr (herdr-core)") {
+		t.Fatalf("missing disabled status: %s", output)
+	}
+	logData, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logData), "machine rm custom-box") {
+		t.Fatalf("expected host machine rm, got: %s", logData)
+	}
+}
+
+func TestProjectFeaturesMenuCancelHerdrDoesNotWriteSettings(t *testing.T) {
+	project := newFeatureMenuProject(t)
+	herdrNumber := len(features.SupportedCLIs()) + 2
+	output, err := runFeatureMenu(t, project, fmt.Sprintf("%d\nq\nq\n", herdrNumber))
+	if err != nil {
+		t.Fatalf("got %v", err)
+	}
+	if strings.Contains(output, "[x]") {
+		t.Fatalf("cancelled Herdr displayed as enabled: %s", output)
+	}
+	_, err = os.Stat(filepath.Join(project.Path, ".devcontainer", "devcontainer.local.json"))
+	if !os.IsNotExist(err) {
+		t.Fatalf("unexpected local config: %v", err)
+	}
+}
+
+func TestFinalizeProjectFeaturesRegistersHerdrMachine(t *testing.T) {
+	project := newFeatureMenuProject(t)
+	if err := features.EnableHerdr(project.Path, "demo-machine"); err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	logFile := filepath.Join(binDir, "herdr.log")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"" + logFile + "\"\n" +
+		"if [ \"$1\" = \"machine\" ] && [ \"$2\" = \"ls\" ]; then\n" +
+		"  printf '[]'\n" +
+		"fi\n"
+	if err := os.WriteFile(filepath.Join(binDir, "herdr-core"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	config := []byte(`{"runArgs":["--name","my-dev-ctr"],"remoteUser":"${localEnv:DCH_TEST_USER}"}`)
+	upOutput := []byte("{\"outcome\":\"success\",\"remoteUser\":\"apie\",\"remoteWorkspaceFolder\":\"/workspaces/demo\"}\n")
+	var out strings.Builder
+	if err := finalizeProjectFeatures(project, config, upOutput, &out); err != nil {
+		t.Fatal(err)
+	}
+	logData, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "machine add --name demo-machine --install --via docker exec -i -u apie my-dev-ctr sh -c"
+	if !strings.Contains(string(logData), want) {
+		t.Fatalf("log = %q, want %q", string(logData), want)
+	}
+}
+
+func TestResolveHerdrUserFallbackOrder(t *testing.T) {
+	t.Setenv("DCH_TEST_USER", "devuser")
+	if got := resolveHerdrUser([]byte(`{"outcome":"success","remoteUser":"from-up"}`), []byte(`{"remoteUser":"from-cfg"}`)); got != "from-up" {
+		t.Fatalf("from-up = %q", got)
+	}
+	if got := resolveHerdrUser(nil, []byte(`{"remoteUser":"${localEnv:DCH_TEST_USER}"}`)); got != "devuser" {
+		t.Fatalf("from-remoteUser = %q", got)
+	}
+	if got := resolveHerdrUser(nil, []byte(`{"containerUser":"node"}`)); got != "node" {
+		t.Fatalf("from-containerUser = %q", got)
+	}
+	if got := resolveHerdrUser(nil, []byte(`{}`)); got != "" {
+		t.Fatalf("empty = %q, want empty", got)
+	}
+}
+
 func TestProjectFeaturesMenuTogglesCodingCLIs(t *testing.T) {
 	for i, cli := range features.SupportedCLIs() {
 		t.Run(cli.ID, func(t *testing.T) {

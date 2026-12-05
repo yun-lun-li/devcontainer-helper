@@ -147,6 +147,10 @@ func styledLinesSignature(lines []styledLogLine) string {
 
 // runDevcontainerWithLogs streams build output into a bounded, bordered viewport.
 func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func(), before func(io.Writer) error) error {
+	return runDevcontainerWithHooks(cmd, title, command, onExit, before, nil)
+}
+
+func runDevcontainerWithHooks(cmd *exec.Cmd, title, command string, onExit func(), before func(io.Writer) error, after func([]byte, io.Writer) error) error {
 	if onExit != nil {
 		defer onExit()
 	}
@@ -155,6 +159,9 @@ func runDevcontainerWithLogs(cmd *exec.Cmd, title, command string, onExit func()
 	_, _ = fmt.Fprint(writer, command)
 	stopRefresh := writer.startRefresh()
 	err := runLoggedCommand(cmd, writer, nil, before)
+	if err == nil && after != nil {
+		err = after(writer.raw.Bytes(), writer)
+	}
 	stopRefresh()
 	writer.Flush()
 	writer.compact.finish(time.Now())

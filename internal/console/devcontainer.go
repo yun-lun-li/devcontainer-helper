@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -35,6 +36,10 @@ func invokeDevcontainerCommand(cleanup func(), args ...string) error {
 }
 
 func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer) error, args ...string) error {
+	return invokeDevcontainerWithHooks(cleanup, before, nil, args...)
+}
+
+func invokeDevcontainerWithHooks(cleanup func(), before func(io.Writer) error, after func([]byte, io.Writer) error, args ...string) error {
 	action := args[0]
 	if action == "up" && hasArgument(args, "--remove-existing-container") {
 		action = "build"
@@ -42,7 +47,7 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 	title := "devcontainer " + action
 	command := "$ devcontainer " + strings.Join(args, " ") + "\n\n"
 	cmd := exec.Command("devcontainer", args...)
-	if args[0] == "exec" || (!screenActive && before == nil && args[0] != "up") {
+	if args[0] == "exec" || (!screenActive && before == nil && after == nil && args[0] != "up") {
 		if args[0] == "exec" {
 			restoreScreen := suspendScreen()
 			defer restoreScreen()
@@ -68,7 +73,7 @@ func invokeDevcontainerWithInitialization(cleanup func(), before func(io.Writer)
 		}
 		return nil
 	}
-	err := runDevcontainerWithLogs(cmd, title, command, cleanup, before)
+	err := runDevcontainerWithHooks(cmd, title, command, cleanup, before, after)
 	if err != nil {
 		return fmt.Errorf("devcontainer command failed: %w", err)
 	}
@@ -141,10 +146,14 @@ func invokeProjectDevcontainerWithConfig(p Project, config []byte, args ...strin
 		)
 	}
 	var before func(io.Writer) error
+	var after func([]byte, io.Writer) error
 	if args[0] == "up" {
 		before = func(output io.Writer) error { return initializeProjectFeatures(p, config, mergedPath, output) }
+		after = func(upOutput []byte, output io.Writer) error {
+			return finalizeProjectFeatures(p, config, upOutput, output)
+		}
 	}
-	return invokeDevcontainerWithInitialization(func() { _ = os.RemoveAll(tempDir) }, before, args...)
+	return invokeDevcontainerWithHooks(func() { _ = os.RemoveAll(tempDir) }, before, after, args...)
 }
 
 func initializeProjectFeatures(p Project, config []byte, configPath string, output io.Writer) error {
@@ -160,10 +169,114 @@ func initializeProjectFeatures(p Project, config []byte, configPath string, outp
 	if err := features.RefreshCLIAssets(p.Path); err != nil {
 		return err
 	}
+	if err := features.RefreshHerdrAssets(p.Path); err != nil {
+		return err
+	}
 	fmt.Fprintln(output, "Initialize Feature configuration")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	return features.Initialize(ctx, p.Path, configPath, os.Stdin, output, output)
+}
+
+func finalizeProjectFeatures(p Project, config, upOutput []byte, output io.Writer) error {
+	enabled, machineName, err := features.HerdrSettings(p.Path)
+	if err != nil || !enabled {
+		return err
+	}
+	containerName := configContainerName(config, p)
+	if machineName == "" {
+		machineName = containerName
+	}
+	user := resolveHerdrUser(upOutput, config)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return features.EnsureHerdrMachine(ctx, machineName, containerName, user, output)
+}
+
+func projectContainerName(p Project) string {
+	config, err := common.MergedDevcontainerConfig(p.Path)
+	if err != nil {
+		return stableContainerName(p)
+	}
+	return configContainerName(config, p)
+}
+
+func configContainerName(config []byte, p Project) string {
+	var settings struct {
+		RunArgs []string `json:"runArgs"`
+	}
+	if err := json.Unmarshal(config, &settings); err == nil {
+		for i := 0; i < len(settings.RunArgs); i++ {
+			arg := settings.RunArgs[i]
+			if arg == "--name" && i+1 < len(settings.RunArgs) {
+				if name := strings.TrimSpace(settings.RunArgs[i+1]); name != "" {
+					return name
+				}
+			}
+			if name, ok := strings.CutPrefix(arg, "--name="); ok {
+				if name = strings.TrimSpace(name); name != "" {
+					return name
+				}
+			}
+		}
+	}
+	return stableContainerName(p)
+}
+
+var localEnvPattern = regexp.MustCompile(`\$\{localEnv:([^:}]+)(?::([^}]*))?\}`)
+
+func expandLocalEnv(value string) string {
+	return localEnvPattern.ReplaceAllStringFunc(value, func(match string) string {
+		parts := localEnvPattern.FindStringSubmatch(match)
+		if len(parts) < 2 {
+			return match
+		}
+		if env, ok := os.LookupEnv(parts[1]); ok && env != "" {
+			return env
+		}
+		if len(parts) >= 3 {
+			return parts[2]
+		}
+		return ""
+	})
+}
+
+func resolveHerdrUser(upOutput, config []byte) string {
+	if user := parseUpRemoteUser(upOutput); user != "" {
+		return user
+	}
+	var settings struct {
+		RemoteUser    string `json:"remoteUser"`
+		ContainerUser string `json:"containerUser"`
+	}
+	if err := json.Unmarshal(config, &settings); err != nil {
+		return ""
+	}
+	if user := strings.TrimSpace(expandLocalEnv(settings.RemoteUser)); user != "" {
+		return user
+	}
+	if user := strings.TrimSpace(expandLocalEnv(settings.ContainerUser)); user != "" {
+		return user
+	}
+	return ""
+}
+
+func parseUpRemoteUser(output []byte) string {
+	lines := strings.Split(string(output), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(stripTerminalControl(lines[i]))
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var result struct {
+			Outcome    string `json:"outcome"`
+			RemoteUser string `json:"remoteUser"`
+		}
+		if err := json.Unmarshal([]byte(line), &result); err == nil && result.Outcome == "success" {
+			return strings.TrimSpace(result.RemoteUser)
+		}
+	}
+	return ""
 }
 
 func invokeDevcontainerWithCleanup(cleanup func(), args ...string) error {

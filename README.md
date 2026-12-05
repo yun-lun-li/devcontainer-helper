@@ -81,6 +81,7 @@ Open a project in `dch console`, choose **Features**, and use Space or Enter to 
 | Claude Code | Claude CLI with shared host settings and file-based login state from `~/.claude/` and `~/.claude.json`. |
 | OpenAI Codex CLI | Codex CLI with shared host credentials, config, instructions, skills, and conversation history from `~/.codex/`; runtime databases and caches stay in the container. |
 | Google Antigravity CLI (agy) | agy CLI with shared host settings and file-based login state from `~/.gemini/`. |
+| Herdr (herdr-core) | Installs `herdr-core` (`hc`) in the container and registers the container as a machine on the host after Start/Build (removed on disable). |
 
 Features are saved in `.devcontainer/devcontainer.local.json`, with bundled files under `.devcontainer/.dch/features/`. Keep both the local config and `.devcontainer/.dch/` out of version control. Features defined in the base `devcontainer.json` must be managed there. Disabling a Feature keeps its host data.
 

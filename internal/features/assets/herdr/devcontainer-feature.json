@@ -1,0 +1,13 @@
+{
+  "id": "herdr",
+  "version": "1.0.0",
+  "name": "Herdr (herdr-core)",
+  "description": "Install herdr-core (hc) in the container and register it as a machine on the host.",
+  "options": {
+    "machineName": {
+      "type": "string",
+      "default": "",
+      "description": "Host Herdr machine name. Defaults to the container name when empty."
+    }
+  }
+}
