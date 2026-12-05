@@ -8,7 +8,10 @@
 			"USERNAME": "${localEnv:USER}"
 		}
 	},
-	"runArgs": [],
+	"runArgs": [
+		"--name",
+		"dch-dev-container"
+	],
 	"remoteUser": "${localEnv:USER}",
 	"mounts": [
 		{
