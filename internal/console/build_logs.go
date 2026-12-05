@@ -47,12 +47,21 @@ type buildLogEntry struct {
 	important bool
 }
 
+type pendingReadyEvent struct {
+	timestamp             time.Time
+	remoteUser            string
+	remoteWorkspaceFolder string
+}
+
 type compactBuildLog struct {
 	pending          string
 	entries          []buildLogEntry
 	steps            map[string]*buildStepSummary
 	failed           bool
 	finished         bool
+	deferReady       bool
+	pendingReady     *pendingReadyEvent
+	lastEventTime    time.Time
 	started          time.Time
 	operationStarted time.Time
 	buildTimer       *buildLogTimer
@@ -104,6 +113,7 @@ func buildLineTime(line string) time.Time {
 }
 
 func (log *compactBuildLog) event(timestamp time.Time, message string) {
+	log.lastEventTime = timestamp
 	log.entries = append(log.entries, buildLogEntry{text: fmt.Sprintf("[%s] %s", timestamp.Format("2006-01-02T15:04:05.000Z"), message)})
 }
 

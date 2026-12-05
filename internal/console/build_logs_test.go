@@ -135,3 +135,75 @@ func TestDevcontainerLogsDetachStandardInput(t *testing.T) {
 		t.Fatalf("cmd.Stdin was not detached: %v", cmd.Stdin)
 	}
 }
+
+func TestDevcontainerLogsPlaceHerdrRegistrationBeforeReadyWithTimestamp(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	original := os.Stdout
+	os.Stdout = file
+	defer func() { os.Stdout = original }()
+
+	script := `printf '[2026-12-05T10:02:51.255Z] Start: Run: docker run image\n'
+printf '[2026-12-05T10:02:51.668Z] {"outcome":"success","remoteUser":"apie","remoteWorkspaceFolder":"/workspaces/coupon_crawler"}\n'`
+	after := func(_ []byte, output io.Writer) error {
+		fmt.Fprintln(output, "Herdr machine coupon-dev-container registered")
+		return nil
+	}
+	if err := runDevcontainerWithHooks(exec.Command("sh", "-c", script), "devcontainer up", "$ devcontainer up\n", nil, nil, after); err != nil {
+		t.Fatalf("runDevcontainerWithHooks failed: %v", err)
+	}
+	os.Stdout = original
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := string(raw)
+	startIdx := strings.Index(output, "Starting container and running postCreateCommand…")
+	herdrIdx := strings.Index(output, "] Herdr machine coupon-dev-container registered\n")
+	readyIdx := strings.Index(output, "Ready in ")
+	if startIdx < 0 || herdrIdx < 0 || readyIdx < 0 {
+		t.Fatalf("missing expected log lines:\n%s", output)
+	}
+	if !(startIdx < herdrIdx && herdrIdx < readyIdx) {
+		t.Fatalf("expected Starting < Herdr < Ready, got indices %d, %d, %d:\n%s", startIdx, herdrIdx, readyIdx, output)
+	}
+	requireLogOmits(t, output, []string{"docker exec"})
+}
+
+func TestDevcontainerLogsOmitReadyWhenAfterHookFails(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	original := os.Stdout
+	os.Stdout = file
+	defer func() { os.Stdout = original }()
+
+	script := `printf '[2026-12-05T10:02:51.255Z] Start: Run: docker run image\n'
+printf '[2026-12-05T10:02:51.668Z] {"outcome":"success","remoteUser":"apie","remoteWorkspaceFolder":"/workspaces/coupon_crawler"}\n'`
+	after := func(_ []byte, _ io.Writer) error {
+		return fmt.Errorf("register Herdr machine failed")
+	}
+	err = runDevcontainerWithHooks(exec.Command("sh", "-c", script), "devcontainer up", "$ devcontainer up\n", nil, nil, after)
+	os.Stdout = original
+	if err == nil {
+		t.Fatal("expected after hook failure")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := string(raw)
+	requireLogContains(t, output, []string{"Error: register Herdr machine failed"})
+	requireLogOmits(t, output, []string{"Ready in "})
+}
