@@ -90,11 +90,14 @@ func TestValidateHerdrMachineName(t *testing.T) {
 }
 
 func TestHerdrViaCommand(t *testing.T) {
-	if got := features.HerdrViaCommand("demo-1234", "vscode"); got != "docker exec -i -u vscode demo-1234 sh -c" {
-		t.Fatalf("with user = %q", got)
+	if got := features.HerdrViaCommand("demo-1234", "vscode", "/workspaces/demo"); got != "docker exec -i -u vscode -w /workspaces/demo demo-1234 sh -c" {
+		t.Fatalf("with user and workdir = %q", got)
 	}
-	if got := features.HerdrViaCommand("demo-1234", ""); got != "docker exec -i demo-1234 sh -c" {
+	if got := features.HerdrViaCommand("demo-1234", "", "/workspaces/demo"); got != "docker exec -i -w /workspaces/demo demo-1234 sh -c" {
 		t.Fatalf("without user = %q", got)
+	}
+	if got := features.HerdrViaCommand("demo-1234", "", ""); got != "docker exec -i demo-1234 sh -c" {
+		t.Fatalf("without user and workdir = %q", got)
 	}
 }
 
@@ -110,11 +113,11 @@ func TestEnsureHerdrMachineRegistersSkipsAndReplaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := features.EnsureHerdrMachine(context.Background(), "demo-box", "demo-1234", "apie", &out); err != nil {
+	if err := features.EnsureHerdrMachine(context.Background(), "demo-box", "demo-1234", "apie", "/workspaces/demo", &out); err != nil {
 		t.Fatal(err)
 	}
 	gotLog := readFileString(t, logFile)
-	wantAdd := "machine add --name demo-box --install --via docker exec -i -u apie demo-1234 sh -c"
+	wantAdd := "machine add --name demo-box --install --via docker exec -i -u apie -w /workspaces/demo demo-1234 sh -c"
 	if !strings.Contains(gotLog, wantAdd) {
 		t.Fatalf("log = %q, want %q", gotLog, wantAdd)
 	}
@@ -122,15 +125,15 @@ func TestEnsureHerdrMachineRegistersSkipsAndReplaces(t *testing.T) {
 		t.Fatalf("output = %q", out.String())
 	}
 
-	// 2. Existing machine with same via (wrapper JSON) -> skips.
+	// 2. Existing machine with same via (real hc MachineListResult JSON) -> skips.
 	if err := os.WriteFile(logFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(listFile, []byte(`{"machines":[{"name":"demo-box","via":"docker exec -i -u apie demo-1234 sh -c"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(listFile, []byte(`{"machines":[{"name":"demo-box","target":"docker exec -i -u apie -w /workspaces/demo demo-1234 sh -c","via":true}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := features.EnsureHerdrMachine(context.Background(), "demo-box", "demo-1234", "apie", &out); err != nil {
+	if err := features.EnsureHerdrMachine(context.Background(), "demo-box", "demo-1234", "apie", "/workspaces/demo", &out); err != nil {
 		t.Fatal(err)
 	}
 	gotLog = readFileString(t, logFile)
@@ -141,18 +144,18 @@ func TestEnsureHerdrMachineRegistersSkipsAndReplaces(t *testing.T) {
 		t.Fatalf("output = %q", out.String())
 	}
 
-	// 3. Existing machine with different via -> removes and re-adds.
+	// 3. Existing machine with different target -> removes and re-adds.
 	if err := os.WriteFile(logFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(listFile, []byte(`[{"name":"demo-box","via":"docker exec -i -u root old-box sh -c"}]`), 0o600); err != nil {
+	if err := os.WriteFile(listFile, []byte(`{"machines":[{"name":"demo-box","target":"docker exec -i -u root old-box sh -c","via":true}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := features.EnsureHerdrMachine(context.Background(), "demo-box", "demo-1234", "", nil); err != nil {
+	if err := features.EnsureHerdrMachine(context.Background(), "demo-box", "demo-1234", "", "/workspaces/demo", nil); err != nil {
 		t.Fatal(err)
 	}
 	gotLog = readFileString(t, logFile)
-	if !strings.Contains(gotLog, "machine rm demo-box") || !strings.Contains(gotLog, "machine add --name demo-box --install --via docker exec -i demo-1234 sh -c") {
+	if !strings.Contains(gotLog, "machine rm demo-box") || !strings.Contains(gotLog, "machine add --name demo-box --install --via docker exec -i -w /workspaces/demo demo-1234 sh -c") {
 		t.Fatalf("expected replace, got log: %q", gotLog)
 	}
 }

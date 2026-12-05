@@ -188,9 +188,10 @@ func finalizeProjectFeatures(p Project, config, upOutput []byte, output io.Write
 		machineName = containerName
 	}
 	user := resolveHerdrUser(upOutput, config)
+	workdir := resolveHerdrWorkdir(upOutput, p)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	return features.EnsureHerdrMachine(ctx, machineName, containerName, user, output)
+	return features.EnsureHerdrMachine(ctx, machineName, containerName, user, workdir, output)
 }
 
 func projectContainerName(p Project) string {
@@ -242,7 +243,7 @@ func expandLocalEnv(value string) string {
 }
 
 func resolveHerdrUser(upOutput, config []byte) string {
-	if user := parseUpRemoteUser(upOutput); user != "" {
+	if user, _ := parseUpResult(upOutput); user != "" {
 		return user
 	}
 	var settings struct {
@@ -261,7 +262,18 @@ func resolveHerdrUser(upOutput, config []byte) string {
 	return ""
 }
 
-func parseUpRemoteUser(output []byte) string {
+func resolveHerdrWorkdir(upOutput []byte, p Project) string {
+	if _, workdir := parseUpResult(upOutput); workdir != "" {
+		return workdir
+	}
+	workdir, err := projectWorkspaceFolder(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(workdir)
+}
+
+func parseUpResult(output []byte) (remoteUser, remoteWorkspaceFolder string) {
 	lines := strings.Split(string(output), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(stripTerminalControl(lines[i]))
@@ -269,14 +281,15 @@ func parseUpRemoteUser(output []byte) string {
 			continue
 		}
 		var result struct {
-			Outcome    string `json:"outcome"`
-			RemoteUser string `json:"remoteUser"`
+			Outcome               string `json:"outcome"`
+			RemoteUser            string `json:"remoteUser"`
+			RemoteWorkspaceFolder string `json:"remoteWorkspaceFolder"`
 		}
 		if err := json.Unmarshal([]byte(line), &result); err == nil && result.Outcome == "success" {
-			return strings.TrimSpace(result.RemoteUser)
+			return strings.TrimSpace(result.RemoteUser), strings.TrimSpace(result.RemoteWorkspaceFolder)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func invokeDevcontainerWithCleanup(cleanup func(), args ...string) error {

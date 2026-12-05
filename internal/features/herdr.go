@@ -124,11 +124,17 @@ func installHerdrAssets(project string) error {
 
 // HerdrViaCommand builds the --via transport command for reaching a Docker container.
 // When user is empty, -u is omitted so Docker uses the container's default USER (falling back to root).
-func HerdrViaCommand(containerName, user string) string {
+// When workdir is set, -w sets the container working directory (typically the devcontainer workspace folder).
+func HerdrViaCommand(containerName, user, workdir string) string {
+	args := []string{"docker", "exec", "-i"}
 	if user != "" {
-		return fmt.Sprintf("docker exec -i -u %s %s sh -c", shellQuote(user), shellQuote(containerName))
+		args = append(args, "-u", shellQuote(user))
 	}
-	return fmt.Sprintf("docker exec -i %s sh -c", shellQuote(containerName))
+	if workdir != "" {
+		args = append(args, "-w", shellQuote(workdir))
+	}
+	args = append(args, shellQuote(containerName), "sh", "-c")
+	return strings.Join(args, " ")
 }
 
 func shellQuote(value string) string {
@@ -150,12 +156,13 @@ func FindHerdrBinary() (string, error) {
 }
 
 type herdrMachine struct {
-	Name string `json:"name"`
-	Via  string `json:"via"`
+	Name   string `json:"name"`
+	Target string `json:"target"`
+	Via    bool   `json:"via"`
 }
 
 // EnsureHerdrMachine registers (or updates) the container as a Herdr machine on the host.
-func EnsureHerdrMachine(ctx context.Context, machineName, containerName, user string, out io.Writer) error {
+func EnsureHerdrMachine(ctx context.Context, machineName, containerName, user, workdir string, out io.Writer) error {
 	if err := ValidateHerdrMachineName(machineName); err != nil {
 		return err
 	}
@@ -166,7 +173,7 @@ func EnsureHerdrMachine(ctx context.Context, machineName, containerName, user st
 	if err != nil {
 		return err
 	}
-	via := HerdrViaCommand(containerName, user)
+	via := HerdrViaCommand(containerName, user, workdir)
 	machines, err := listHerdrMachines(ctx, bin)
 	if err != nil {
 		return err
@@ -175,7 +182,7 @@ func EnsureHerdrMachine(ctx context.Context, machineName, containerName, user st
 		if machine.Name != machineName {
 			continue
 		}
-		if machine.Via == via {
+		if machine.Via && machine.Target == via {
 			if out != nil {
 				fmt.Fprintf(out, "Herdr machine %s is already registered\n", machineName)
 			}

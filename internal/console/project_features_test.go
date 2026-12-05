@@ -124,9 +124,20 @@ func TestFinalizeProjectFeaturesRegistersHerdrMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "machine add --name demo-machine --install --via docker exec -i -u apie my-dev-ctr sh -c"
+	want := "machine add --name demo-machine --install --via docker exec -i -u apie -w /workspaces/demo my-dev-ctr sh -c"
 	if !strings.Contains(string(logData), want) {
 		t.Fatalf("log = %q, want %q", string(logData), want)
+	}
+}
+
+func TestResolveHerdrWorkdirFallback(t *testing.T) {
+	project := newFeatureMenuProject(t)
+	if got := resolveHerdrWorkdir([]byte(`{"outcome":"success","remoteWorkspaceFolder":"/workspaces/from-up"}`), project); got != "/workspaces/from-up" {
+		t.Fatalf("from-up = %q", got)
+	}
+	wantDefault := filepath.Join("/workspaces", filepath.Base(project.Path))
+	if got := resolveHerdrWorkdir(nil, project); got != wantDefault {
+		t.Fatalf("fallback = %q, want %q", got, wantDefault)
 	}
 }
 
