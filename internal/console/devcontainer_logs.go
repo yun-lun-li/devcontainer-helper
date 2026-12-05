@@ -10,7 +10,7 @@ import (
 func (log *compactBuildLog) devcontainerLine(line, plain string) {
 	timestamp := buildLineTime(line)
 	trimmed := strings.TrimSpace(plain)
-	hidden := trimmed == "errors" || strings.HasPrefix(plain, "Start: Run: docker buildx build ")
+	hidden := trimmed == "errors" || strings.HasPrefix(plain, "Start: Run: docker buildx build ") || isDpkgDatabaseProgress(trimmed)
 	if isContainerStart(plain) {
 		if log.containerTimer == nil {
 			log.buildTimer.stop(timestamp)
@@ -34,6 +34,10 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 		phase = log.containerTimer
 	}
 	log.entries = append(log.entries, buildLogEntry{text: line, hidden: hidden, phase: phase, important: important})
+}
+
+func isDpkgDatabaseProgress(text string) bool {
+	return strings.HasPrefix(text, "(Reading database ...")
 }
 
 func isContainerStart(text string) bool {
