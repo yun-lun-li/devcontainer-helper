@@ -197,7 +197,7 @@ func EnsureHerdrMachine(ctx context.Context, machineName, containerName, user, w
 		return fmt.Errorf("register Herdr machine %q: %w", machineName, err)
 	}
 	if out != nil {
-		fmt.Fprintf(out, "Herdr machine %s registered (%s)\n", machineName, via)
+		fmt.Fprintf(out, "Herdr machine %s registered\n", machineName)
 	}
 	return nil
 }
