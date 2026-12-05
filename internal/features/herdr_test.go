@@ -121,8 +121,8 @@ func TestEnsureHerdrMachineRegistersSkipsAndReplaces(t *testing.T) {
 	if !strings.Contains(gotLog, wantAdd) {
 		t.Fatalf("log = %q, want %q", gotLog, wantAdd)
 	}
-	if !strings.Contains(out.String(), "Herdr machine demo-box registered") {
-		t.Fatalf("output = %q", out.String())
+	if got := out.String(); got != "Herdr machine demo-box registered\n" {
+		t.Fatalf("output = %q, want %q", got, "Herdr machine demo-box registered\n")
 	}
 
 	// 2. Existing machine with same via (real hc MachineListResult JSON) -> skips.

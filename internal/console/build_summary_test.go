@@ -145,3 +145,20 @@ func TestBuildSummaryHidesCarriageReturnStepProgress(t *testing.T) {
 	log.failed = true
 	requireLogContains(t, log.String(), []string{"Reading database ... 10%"})
 }
+
+func TestBuildSummaryHidesStandaloneDpkgDatabaseProgress(t *testing.T) {
+	var log compactBuildLog
+	input := "#20 [target 1/1] RUN apt-get install -y curl\n" +
+		"#20 5.123 (Reading database ... 5%\r\n" +
+		"(Reading database ... 10%\n" +
+		"(Reading database ... 15%\n" +
+		"(Reading database ... 100%\n" +
+		"(Reading database ... 24689 files and directories currently installed.)\n" +
+		"#20 DONE 6.0s\n"
+	log.Write([]byte(input))
+	log.Flush()
+	output := log.String()
+	requireLogOmits(t, output, []string{"Reading database"})
+	log.failed = true
+	requireLogContains(t, log.String(), []string{"(Reading database ... 10%", "24689 files and directories currently installed.)"})
+}

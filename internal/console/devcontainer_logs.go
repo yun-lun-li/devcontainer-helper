@@ -10,7 +10,12 @@ import (
 func (log *compactBuildLog) devcontainerLine(line, plain string) {
 	timestamp := buildLineTime(line)
 	trimmed := strings.TrimSpace(plain)
-	hidden := trimmed == "errors" || strings.HasPrefix(plain, "Start: Run: docker buildx build ")
+	if strings.HasPrefix(trimmed, "Herdr machine ") {
+		log.event(timestamp, trimmed)
+		log.entries[len(log.entries)-1].done = true
+		return
+	}
+	hidden := trimmed == "errors" || strings.HasPrefix(plain, "Start: Run: docker buildx build ") || isDpkgDatabaseProgress(trimmed)
 	if isContainerStart(plain) {
 		if log.containerTimer == nil {
 			log.buildTimer.stop(timestamp)
@@ -18,17 +23,20 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 		}
 		hidden = true
 	}
-	var elapsed time.Duration
-	if !log.operationStarted.IsZero() {
-		elapsed = timestamp.Sub(log.operationStarted)
-	}
-	if message := containerReadyMessage(trimmed, elapsed); message != "" {
+	if remoteUser, remoteWorkspaceFolder, ok := parseContainerReady(trimmed); ok {
 		log.finish(timestamp)
-		log.event(timestamp, message)
-		log.entries[len(log.entries)-1].important = true
+		if log.deferReady {
+			log.pendingReady = &pendingReadyEvent{
+				timestamp:             timestamp,
+				remoteUser:            remoteUser,
+				remoteWorkspaceFolder: remoteWorkspaceFolder,
+			}
+		} else {
+			log.appendReadyEvent(timestamp, remoteUser, remoteWorkspaceFolder)
+		}
 		hidden = true
 	}
-	important := isBuildError(trimmed) || strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "Full log:") || strings.HasPrefix(trimmed, "Herdr machine ")
+	important := isBuildError(trimmed) || strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "Full log:")
 	var phase *buildLogTimer
 	if !hidden && log.containerTimer.running() {
 		phase = log.containerTimer
@@ -36,14 +44,18 @@ func (log *compactBuildLog) devcontainerLine(line, plain string) {
 	log.entries = append(log.entries, buildLogEntry{text: line, hidden: hidden, phase: phase, important: important})
 }
 
+func isDpkgDatabaseProgress(text string) bool {
+	return strings.HasPrefix(text, "(Reading database ...")
+}
+
 func isContainerStart(text string) bool {
 	return strings.HasPrefix(text, "Start: Run: docker run ") || text == "Container started" ||
 		strings.HasPrefix(text, "Running the postCreateCommand from devcontainer.json")
 }
 
-func containerReadyMessage(text string, elapsed time.Duration) string {
+func parseContainerReady(text string) (remoteUser, remoteWorkspaceFolder string, ok bool) {
 	if !strings.HasPrefix(text, "{") {
-		return ""
+		return "", "", false
 	}
 	var result struct {
 		Outcome               string `json:"outcome"`
@@ -51,10 +63,38 @@ func containerReadyMessage(text string, elapsed time.Duration) string {
 		RemoteWorkspaceFolder string `json:"remoteWorkspaceFolder"`
 	}
 	if err := json.Unmarshal([]byte(text), &result); err != nil {
-		return ""
+		return "", "", false
 	}
 	if result.Outcome != "success" || result.RemoteUser == "" || result.RemoteWorkspaceFolder == "" {
-		return ""
+		return "", "", false
 	}
-	return fmt.Sprintf("Ready in %s · %s · %s", elapsed.Round(time.Second), result.RemoteUser, result.RemoteWorkspaceFolder)
+	return result.RemoteUser, result.RemoteWorkspaceFolder, true
+}
+
+func (log *compactBuildLog) appendReadyEvent(timestamp time.Time, remoteUser, remoteWorkspaceFolder string) {
+	var elapsed time.Duration
+	if !log.operationStarted.IsZero() {
+		elapsed = timestamp.Sub(log.operationStarted)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+	}
+	message := fmt.Sprintf("Ready in %s · %s · %s", elapsed.Round(time.Second), remoteUser, remoteWorkspaceFolder)
+	log.event(timestamp, message)
+	log.entries[len(log.entries)-1].important = true
+}
+
+func (log *compactBuildLog) flushReady(now time.Time) {
+	if log.pendingReady == nil {
+		return
+	}
+	timestamp := log.pendingReady.timestamp
+	if !log.lastEventTime.IsZero() && log.lastEventTime.After(timestamp) {
+		timestamp = log.lastEventTime
+		if now.After(timestamp) {
+			timestamp = now
+		}
+	}
+	log.appendReadyEvent(timestamp, log.pendingReady.remoteUser, log.pendingReady.remoteWorkspaceFolder)
+	log.pendingReady = nil
 }

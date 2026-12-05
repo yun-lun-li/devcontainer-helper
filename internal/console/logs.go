@@ -155,16 +155,21 @@ func runDevcontainerWithHooks(cmd *exec.Cmd, title, command string, onExit func(
 		defer onExit()
 	}
 	rows, width, _ := terminalSize()
-	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{}, raw: &logBuffer{}}
+	writer := &liveLogWriter{title: title, rows: rows, width: width, compact: &compactBuildLog{deferReady: after != nil}, raw: &logBuffer{}}
 	_, _ = fmt.Fprint(writer, command)
 	stopRefresh := writer.startRefresh()
 	err := runLoggedCommand(cmd, writer, nil, before)
+	writer.Flush()
 	if err == nil && after != nil {
 		err = after(writer.raw.Bytes(), writer)
+		writer.Flush()
 	}
 	stopRefresh()
-	writer.Flush()
-	writer.compact.finish(time.Now())
+	now := time.Now().UTC()
+	if err == nil {
+		writer.compact.flushReady(now)
+	}
+	writer.compact.finish(now)
 	if err != nil {
 		writer.compact.failed = true
 		_, _ = fmt.Fprintf(writer, "Error: %v\n", err)
