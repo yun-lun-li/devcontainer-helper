@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,6 +42,20 @@ func TestHerdrEnableDisableAndRefresh(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "HC_INSTALL_DIR=/usr/local/bin") {
 		t.Fatalf("unexpected install.sh content: %s", data)
+	}
+	if !strings.Contains(string(data), "skills/herdr-core/SKILL.md") {
+		t.Fatalf("expected install.sh to fetch herdr-core SKILL.md: %s", data)
+	}
+	skillSyncScript := filepath.Join(project, ".devcontainer", ".dch", "features", "herdr", "install-skill.sh")
+	if _, err := os.Stat(skillSyncScript); err != nil {
+		t.Fatalf("missing install-skill.sh: %v", err)
+	}
+	featureMeta, err := os.ReadFile(filepath.Join(project, ".devcontainer", ".dch", "features", "herdr", "devcontainer-feature.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(featureMeta), `"/usr/local/share/herdr-core/install-skill.sh"`) {
+		t.Fatalf("expected postStartCommand in devcontainer-feature.json, got:\n%s", featureMeta)
 	}
 
 	if err := os.WriteFile(installScript, []byte("# stale"), 0o755); err != nil {
@@ -233,4 +248,177 @@ func readFileString(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestHerdrInstallerInstallsBinaryAndSkill(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	localDir := filepath.Join(dir, "local")
+	remoteHome := filepath.Join(dir, "remote-home")
+	if err := os.MkdirAll(filepath.Join(localDir, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sh", "cat", "install", "mktemp", "rm", "mkdir", "chmod", "dirname", "id", "cp", "cmp"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "apt-get"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantSkill := "---\nname: herdr-core\ndescription: test\n---\nRun hc --skill.\n"
+	fakeCurl := "#!/bin/sh\n" +
+		"out=\"\"\n" +
+		"url=\"\"\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  case \"$1\" in\n" +
+		"    -o) out=\"$2\"; shift 2 ;;\n" +
+		"    --retry) shift 2 ;;\n" +
+		"    -*) shift ;;\n" +
+		"    *) url=\"$1\"; shift ;;\n" +
+		"  esac\n" +
+		"done\n" +
+		"case \"$url\" in\n" +
+		"  */SKILL.md)\n" +
+		"    cat > \"$out\" <<'EOF'\n" + wantSkill + "EOF\n" +
+		"    ;;\n" +
+		"  *)\n" +
+		"    cat > \"$out\" <<'EOF'\n" +
+		"#!/bin/sh\n" +
+		"mkdir -p \"$HC_INSTALL_DIR\"\n" +
+		"printf '#!/bin/sh\\necho hc 0.0.0-test\\n' > \"$HC_INSTALL_DIR/herdr-core\"\n" +
+		"chmod 755 \"$HC_INSTALL_DIR/herdr-core\"\n" +
+		"EOF\n" +
+		"    ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fakeCurl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	featureDir := filepath.Join(dir, "feature")
+	if err := os.MkdirAll(featureDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installData := readFileString(t, filepath.Join("assets", "herdr", "install.sh"))
+	installData = strings.ReplaceAll(installData, "/usr/local", localDir)
+	if err := os.WriteFile(filepath.Join(featureDir, "install.sh"), []byte(installData), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	syncScript := readFileString(t, filepath.Join("assets", "herdr", "install-skill.sh"))
+	if err := os.WriteFile(filepath.Join(featureDir, "install-skill.sh"), []byte(syncScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("/bin/sh", filepath.Join(featureDir, "install.sh"))
+	cmd.Dir = featureDir
+	cmd.Env = []string{"PATH=" + bin, "_REMOTE_USER_HOME=" + remoteHome}
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, output)
+	}
+
+	if _, err := os.Stat(filepath.Join(localDir, "bin", "herdr-core")); err != nil {
+		t.Fatalf("missing installed herdr-core binary: %v", err)
+	}
+	if got := readFileString(t, filepath.Join(localDir, "share", "herdr-core", "skills", "herdr-core", "SKILL.md")); got != wantSkill {
+		t.Fatalf("shared SKILL.md mismatch: got %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(localDir, "share", "herdr-core", "install-skill.sh")); err != nil {
+		t.Fatalf("missing installed install-skill.sh: %v", err)
+	} else if info.Mode()&0o111 == 0 {
+		t.Fatalf("install-skill.sh mode = %v, want executable", info.Mode())
+	}
+	if got := readFileString(t, filepath.Join(remoteHome, ".agents", "skills", "herdr-core", "SKILL.md")); got != wantSkill {
+		t.Fatalf("remote user .agents SKILL.md mismatch: got %q", got)
+	}
+}
+
+func TestHerdrInstallSkillScript(t *testing.T) {
+	scriptPath, err := filepath.Abs(filepath.Join("assets", "herdr", "install-skill.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSkill := "---\nname: herdr-core\ndescription: test\n---\nRun hc --skill.\n"
+	skillSrc := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(skillSrc, []byte(wantSkill), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("bare home installs only agents skill", func(t *testing.T) {
+		home := t.TempDir()
+		emptyBin := t.TempDir()
+		for _, name := range []string{"mkdir", "cp", "chmod", "cmp"} {
+			if path, err := exec.LookPath(name); err == nil {
+				_ = os.Symlink(path, filepath.Join(emptyBin, name))
+			}
+		}
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + emptyBin, "HERDR_SKILL_SRC=" + skillSrc}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("install-skill.sh failed: %v\n%s", err, output)
+		}
+		if got := readFileString(t, filepath.Join(home, ".agents", "skills", "herdr-core", "SKILL.md")); got != wantSkill {
+			t.Fatalf("agents SKILL.md mismatch: %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
+			t.Fatalf("expected .claude not to be created, err=%v", err)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".gemini")); !os.IsNotExist(err) {
+			t.Fatalf("expected .gemini not to be created, err=%v", err)
+		}
+	})
+
+	t.Run("existing claude and gemini dirs receive skill", func(t *testing.T) {
+		home := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(home, ".gemini"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HERDR_SKILL_SRC=" + skillSrc}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("install-skill.sh failed: %v\n%s", err, output)
+		}
+		for _, rel := range []string{
+			filepath.Join(".agents", "skills", "herdr-core", "SKILL.md"),
+			filepath.Join(".claude", "skills", "herdr-core", "SKILL.md"),
+			filepath.Join(".gemini", "config", "skills", "herdr-core", "SKILL.md"),
+		} {
+			if got := readFileString(t, filepath.Join(home, rel)); got != wantSkill {
+				t.Fatalf("%s mismatch: %q", rel, got)
+			}
+		}
+	})
+
+	t.Run("existing symlink is preserved", func(t *testing.T) {
+		home := t.TempDir()
+		custom := filepath.Join(home, "custom-skill.md")
+		if err := os.WriteFile(custom, []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		claudeSkillDir := filepath.Join(home, ".claude", "skills", "herdr-core")
+		if err := os.MkdirAll(claudeSkillDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(claudeSkillDir, "SKILL.md")
+		if err := os.Symlink(custom, link); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HERDR_SKILL_SRC=" + skillSrc}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("install-skill.sh failed: %v\n%s", err, output)
+		}
+		if got := readFileString(t, custom); got != "custom" {
+			t.Fatalf("symlink target was modified: %q", got)
+		}
+	})
 }

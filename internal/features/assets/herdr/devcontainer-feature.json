@@ -1,8 +1,9 @@
 {
   "id": "herdr",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Herdr (herdr-core)",
-  "description": "Install herdr-core (hc) in the container and register it as a machine on the host.",
+  "description": "Install herdr-core (hc) and the herdr-core agent skill in the container, and register it as a machine on the host.",
+  "postStartCommand": "/usr/local/share/herdr-core/install-skill.sh",
   "options": {
     "machineName": {
       "type": "string",
