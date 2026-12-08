@@ -66,9 +66,13 @@ func ValidateHerdrMachineName(name string) error {
 
 // EnableHerdr installs the bundled Herdr Feature assets, enables it in local settings,
 // and persists a stable container --name in devcontainer.local.json if none is configured.
+// An empty machineName defaults to the container's actual name at registration time.
 func EnableHerdr(project, machineName, containerName string) error {
-	if err := ValidateHerdrMachineName(machineName); err != nil {
-		return err
+	machineName = strings.TrimSpace(machineName)
+	if machineName != "" {
+		if err := ValidateHerdrMachineName(machineName); err != nil {
+			return err
+		}
 	}
 	if _, _, err := HerdrSettings(project); err != nil {
 		return err
@@ -76,7 +80,11 @@ func EnableHerdr(project, machineName, containerName string) error {
 	if err := installHerdrAssets(project); err != nil {
 		return err
 	}
-	if err := common.SetLocalFeature(project, HerdrKey, map[string]any{"machineName": machineName}); err != nil {
+	options := map[string]any{}
+	if machineName != "" {
+		options["machineName"] = machineName
+	}
+	if err := common.SetLocalFeature(project, HerdrKey, options); err != nil {
 		return err
 	}
 	if containerName != "" {

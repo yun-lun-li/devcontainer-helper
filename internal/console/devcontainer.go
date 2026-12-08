@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 
@@ -150,7 +149,7 @@ func invokeProjectDevcontainerWithConfig(p Project, config []byte, args ...strin
 	if args[0] == "up" {
 		before = func(output io.Writer) error { return initializeProjectFeatures(p, config, mergedPath, output) }
 		after = func(upOutput []byte, output io.Writer) error {
-			return finalizeProjectFeatures(p, config, upOutput, output)
+			return finalizeProjectFeatures(p, upOutput, output)
 		}
 	}
 	return invokeDevcontainerWithHooks(func() { _ = os.RemoveAll(tempDir) }, before, after, args...)
@@ -178,102 +177,34 @@ func initializeProjectFeatures(p Project, config []byte, configPath string, outp
 	return features.Initialize(ctx, p.Path, configPath, os.Stdin, output, output)
 }
 
-func finalizeProjectFeatures(p Project, config, upOutput []byte, output io.Writer) error {
+func finalizeProjectFeatures(p Project, upOutput []byte, output io.Writer) error {
 	enabled, machineName, err := features.HerdrSettings(p.Path)
 	if err != nil || !enabled {
 		return err
 	}
-	containerName := configContainerName(config, p)
+	up := parseUpResult(upOutput)
+	if up.ContainerID == "" {
+		return fmt.Errorf("cannot register Herdr machine: devcontainer up did not report containerId")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	containerName, err := common.InspectContainerName(ctx, up.ContainerID)
+	if err != nil {
+		return fmt.Errorf("resolve container name for Herdr machine: %w", err)
+	}
 	if machineName == "" {
 		machineName = containerName
 	}
-	user := resolveHerdrUser(upOutput, config)
-	workdir := resolveHerdrWorkdir(upOutput, p)
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	return features.EnsureHerdrMachine(ctx, machineName, containerName, user, workdir, output)
+	return features.EnsureHerdrMachine(ctx, machineName, containerName, up.RemoteUser, up.RemoteWorkspaceFolder, output)
 }
 
-func projectContainerName(p Project) string {
-	config, err := common.MergedDevcontainerConfig(p.Path)
-	if err != nil {
-		return stableContainerName(p)
-	}
-	return configContainerName(config, p)
+type upResult struct {
+	ContainerID           string
+	RemoteUser            string
+	RemoteWorkspaceFolder string
 }
 
-func configContainerName(config []byte, p Project) string {
-	var settings struct {
-		RunArgs []string `json:"runArgs"`
-	}
-	if err := json.Unmarshal(config, &settings); err == nil {
-		for i := 0; i < len(settings.RunArgs); i++ {
-			arg := settings.RunArgs[i]
-			if arg == "--name" && i+1 < len(settings.RunArgs) {
-				if name := strings.TrimSpace(settings.RunArgs[i+1]); name != "" {
-					return name
-				}
-			}
-			if name, ok := strings.CutPrefix(arg, "--name="); ok {
-				if name = strings.TrimSpace(name); name != "" {
-					return name
-				}
-			}
-		}
-	}
-	return stableContainerName(p)
-}
-
-var localEnvPattern = regexp.MustCompile(`\$\{localEnv:([^:}]+)(?::([^}]*))?\}`)
-
-func expandLocalEnv(value string) string {
-	return localEnvPattern.ReplaceAllStringFunc(value, func(match string) string {
-		parts := localEnvPattern.FindStringSubmatch(match)
-		if len(parts) < 2 {
-			return match
-		}
-		if env, ok := os.LookupEnv(parts[1]); ok && env != "" {
-			return env
-		}
-		if len(parts) >= 3 {
-			return parts[2]
-		}
-		return ""
-	})
-}
-
-func resolveHerdrUser(upOutput, config []byte) string {
-	if user, _ := parseUpResult(upOutput); user != "" {
-		return user
-	}
-	var settings struct {
-		RemoteUser    string `json:"remoteUser"`
-		ContainerUser string `json:"containerUser"`
-	}
-	if err := json.Unmarshal(config, &settings); err != nil {
-		return ""
-	}
-	if user := strings.TrimSpace(expandLocalEnv(settings.RemoteUser)); user != "" {
-		return user
-	}
-	if user := strings.TrimSpace(expandLocalEnv(settings.ContainerUser)); user != "" {
-		return user
-	}
-	return ""
-}
-
-func resolveHerdrWorkdir(upOutput []byte, p Project) string {
-	if _, workdir := parseUpResult(upOutput); workdir != "" {
-		return workdir
-	}
-	workdir, err := projectWorkspaceFolder(p)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(workdir)
-}
-
-func parseUpResult(output []byte) (remoteUser, remoteWorkspaceFolder string) {
+func parseUpResult(output []byte) upResult {
 	lines := strings.Split(string(output), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(stripTerminalControl(lines[i]))
@@ -282,14 +213,19 @@ func parseUpResult(output []byte) (remoteUser, remoteWorkspaceFolder string) {
 		}
 		var result struct {
 			Outcome               string `json:"outcome"`
+			ContainerID           string `json:"containerId"`
 			RemoteUser            string `json:"remoteUser"`
 			RemoteWorkspaceFolder string `json:"remoteWorkspaceFolder"`
 		}
 		if err := json.Unmarshal([]byte(line), &result); err == nil && result.Outcome == "success" {
-			return strings.TrimSpace(result.RemoteUser), strings.TrimSpace(result.RemoteWorkspaceFolder)
+			return upResult{
+				ContainerID:           strings.TrimSpace(result.ContainerID),
+				RemoteUser:            strings.TrimSpace(result.RemoteUser),
+				RemoteWorkspaceFolder: strings.TrimSpace(result.RemoteWorkspaceFolder),
+			}
 		}
 	}
-	return "", ""
+	return upResult{}
 }
 
 func invokeDevcontainerWithCleanup(cleanup func(), args ...string) error {

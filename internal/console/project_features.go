@@ -26,7 +26,7 @@ func projectFeatures(p Project) error {
 			return err
 		}
 		label := githubFeatureLabel(enabled, entry)
-		herdrLabel := herdrFeatureLabel(herdrEnabled, herdrMachine, projectContainerName(p))
+		herdrLabel := herdrFeatureLabel(herdrEnabled, herdrMachine, p.ContainerName)
 		clis := features.SupportedCLIs()
 		labels, checked, err := cliFeatureChoices(p.Path, clis, label, enabled, herdrLabel, herdrEnabled)
 		if err != nil {
@@ -57,12 +57,15 @@ func githubFeatureLabel(enabled bool, entry string) string {
 	return label
 }
 
-func herdrFeatureLabel(enabled bool, machineName, defaultName string) string {
+func herdrFeatureLabel(enabled bool, machineName, containerName string) string {
 	label := "Herdr (herdr-core)"
 	if enabled {
 		name := machineName
 		if name == "" {
-			name = defaultName
+			name = containerName
+		}
+		if name == "" {
+			name = "container name"
 		}
 		label += "  (" + name + ")"
 	}
@@ -102,14 +105,16 @@ func applyFeatureChoice(p Project, clis []features.CLI, checked, selected []bool
 }
 
 func toggleHerdr(p Project, enabled bool, machineName string) error {
-	defaultName := projectContainerName(p)
 	if enabled {
 		if err := features.DisableHerdr(p.Path); err != nil {
 			return err
 		}
 		name := machineName
 		if name == "" {
-			name = defaultName
+			name = p.ContainerName
+		}
+		if name == "" {
+			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -118,22 +123,22 @@ func toggleHerdr(p Project, enabled bool, machineName string) error {
 		}
 		return nil
 	}
-	suggested := machineName
-	if suggested == "" {
-		suggested = defaultName
-	}
-	value, err := promptHerdrMachineName(suggested)
+	value, err := promptHerdrMachineName(machineName)
 	if err != nil {
 		return err
 	}
-	return features.EnableHerdr(p.Path, value, defaultName)
+	return features.EnableHerdr(p.Path, value, stableContainerName(p))
 }
 
 func promptHerdrMachineName(defaultName string) (string, error) {
 	screenHeading("Herdr (herdr-core)")
 	fmt.Println("Installs herdr-core (hc) and the herdr-core agent skill in the container, and registers it as a machine on the host on Start/Build.")
 	fmt.Println("Requires herdr-core (hc) on the host. Uses remoteUser/containerUser, or Docker's default user.")
-	fmt.Printf("Host machine name [%s] (q to cancel): ", defaultName)
+	placeholder := defaultName
+	if placeholder == "" {
+		placeholder = "container name"
+	}
+	fmt.Printf("Host machine name [%s] (q to cancel): ", placeholder)
 	line, err := input.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
@@ -145,8 +150,10 @@ func promptHerdrMachineName(defaultName string) (string, error) {
 	if line == "" {
 		line = defaultName
 	}
-	if err := features.ValidateHerdrMachineName(line); err != nil {
-		return "", err
+	if line != "" {
+		if err := features.ValidateHerdrMachineName(line); err != nil {
+			return "", err
+		}
 	}
 	return line, nil
 }
