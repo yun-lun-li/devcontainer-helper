@@ -34,6 +34,7 @@ install_skill_assets() {
     install -d -m 755 "$share_dir/skills/herdr-core"
     install -m 644 "$TMP_DIR/SKILL.md" "$share_dir/skills/herdr-core/SKILL.md"
     install -m 755 "$script_dir/install-skill.sh" "$share_dir/install-skill.sh"
+    install -m 755 "$script_dir/post-start.sh" "$share_dir/post-start.sh"
 
     remote_home="${_REMOTE_USER_HOME:-/root}"
     remote_user="${_REMOTE_USER:-}"

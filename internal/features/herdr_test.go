@@ -50,11 +50,15 @@ func TestHerdrEnableDisableAndRefresh(t *testing.T) {
 	if _, err := os.Stat(skillSyncScript); err != nil {
 		t.Fatalf("missing install-skill.sh: %v", err)
 	}
+	postStartScript := filepath.Join(project, ".devcontainer", ".dch", "features", "herdr", "post-start.sh")
+	if _, err := os.Stat(postStartScript); err != nil {
+		t.Fatalf("missing post-start.sh: %v", err)
+	}
 	featureMeta, err := os.ReadFile(filepath.Join(project, ".devcontainer", ".dch", "features", "herdr", "devcontainer-feature.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(featureMeta), `"/usr/local/share/herdr-core/install-skill.sh"`) {
+	if !strings.Contains(string(featureMeta), `"/usr/local/share/herdr-core/post-start.sh"`) {
 		t.Fatalf("expected postStartCommand in devcontainer-feature.json, got:\n%s", featureMeta)
 	}
 
@@ -326,6 +330,10 @@ func TestHerdrInstallerInstallsBinaryAndSkill(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(featureDir, "install-skill.sh"), []byte(syncScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	postStartScript := readFileString(t, filepath.Join("assets", "herdr", "post-start.sh"))
+	if err := os.WriteFile(filepath.Join(featureDir, "post-start.sh"), []byte(postStartScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	cmd := exec.Command("/bin/sh", filepath.Join(featureDir, "install.sh"))
 	cmd.Dir = featureDir
@@ -344,6 +352,11 @@ func TestHerdrInstallerInstallsBinaryAndSkill(t *testing.T) {
 		t.Fatalf("missing installed install-skill.sh: %v", err)
 	} else if info.Mode()&0o111 == 0 {
 		t.Fatalf("install-skill.sh mode = %v, want executable", info.Mode())
+	}
+	if info, err := os.Stat(filepath.Join(localDir, "share", "herdr-core", "post-start.sh")); err != nil {
+		t.Fatalf("missing installed post-start.sh: %v", err)
+	} else if info.Mode()&0o111 == 0 {
+		t.Fatalf("post-start.sh mode = %v, want executable", info.Mode())
 	}
 	if got := readFileString(t, filepath.Join(remoteHome, ".agents", "skills", "herdr-core", "SKILL.md")); got != wantSkill {
 		t.Fatalf("remote user .agents SKILL.md mismatch: got %q", got)
@@ -430,6 +443,149 @@ func TestHerdrInstallSkillScript(t *testing.T) {
 		}
 		if got := readFileString(t, custom); got != "custom" {
 			t.Fatalf("symlink target was modified: %q", got)
+		}
+	})
+}
+
+func TestHerdrPostStartScript(t *testing.T) {
+	scriptPath, err := filepath.Abs(filepath.Join("assets", "herdr", "post-start.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSkill := "---\nname: herdr-core\ndescription: test\n---\nRun hc --skill.\n"
+	skillSrc := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(skillSrc, []byte(wantSkill), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	makeFakeBin := func(t *testing.T, withBash bool) (string, string, string) {
+		t.Helper()
+		bin := t.TempDir()
+		for _, name := range []string{"mkdir", "cp", "chmod", "cmp", "dirname", "sh"} {
+			if path, err := exec.LookPath(name); err == nil {
+				_ = os.Symlink(path, filepath.Join(bin, name))
+			}
+		}
+		bashPath := ""
+		if withBash {
+			bashPath = filepath.Join(bin, "bash")
+			if err := os.WriteFile(bashPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		recordFile := filepath.Join(t.TempDir(), "herdr-call.txt")
+		fakeHerdr := "#!/bin/sh\n" +
+			"printf 'ARGS=%s\\nSHELL=%s\\nAWS_CONTAINER_GET_CREDS_URI=%s\\n' \"$*\" \"${SHELL:-}\" \"${AWS_CONTAINER_GET_CREDS_URI:-}\" > \"$RECORD_FILE\"\n"
+		herdrPath := filepath.Join(bin, "herdr-core")
+		if err := os.WriteFile(herdrPath, []byte(fakeHerdr), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return bin, bashPath, recordFile
+	}
+
+	t.Run("starts server with container env and prefers bash when SHELL is unset", func(t *testing.T) {
+		home := t.TempDir()
+		bin, bashPath, recordFile := makeFakeBin(t, true)
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + bin,
+			"HERDR_SKILL_SRC=" + skillSrc,
+			"RECORD_FILE=" + recordFile,
+			"AWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8001",
+		}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
+		}
+		if got := readFileString(t, filepath.Join(home, ".agents", "skills", "herdr-core", "SKILL.md")); got != wantSkill {
+			t.Fatalf("agents SKILL.md mismatch: %q", got)
+		}
+		got := readFileString(t, recordFile)
+		want := "ARGS=server start\nSHELL=" + bashPath + "\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8001\n"
+		if got != want {
+			t.Fatalf("herdr-core invocation mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("falls back to sh when bash is unavailable", func(t *testing.T) {
+		home := t.TempDir()
+		bin, _, recordFile := makeFakeBin(t, false)
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + bin,
+			"HERDR_SKILL_SRC=" + skillSrc,
+			"RECORD_FILE=" + recordFile,
+			"AWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8002",
+		}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
+		}
+		got := readFileString(t, recordFile)
+		want := "ARGS=server start\nSHELL=" + filepath.Join(bin, "sh") + "\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8002\n"
+		if got != want {
+			t.Fatalf("herdr-core invocation mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("upgrades sh SHELL to bash when bash is available", func(t *testing.T) {
+		home := t.TempDir()
+		bin, bashPath, recordFile := makeFakeBin(t, true)
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + bin,
+			"SHELL=/bin/sh",
+			"HERDR_SKILL_SRC=" + skillSrc,
+			"RECORD_FILE=" + recordFile,
+		}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
+		}
+		got := readFileString(t, recordFile)
+		if !strings.Contains(got, "SHELL="+bashPath+"\n") {
+			t.Fatalf("expected SHELL=%s, got:\n%s", bashPath, got)
+		}
+	})
+
+	t.Run("preserves custom executable SHELL", func(t *testing.T) {
+		home := t.TempDir()
+		bin, _, recordFile := makeFakeBin(t, true)
+		customShell := filepath.Join(bin, "zsh")
+		if err := os.WriteFile(customShell, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + bin,
+			"SHELL=" + customShell,
+			"HERDR_SKILL_SRC=" + skillSrc,
+			"RECORD_FILE=" + recordFile,
+		}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
+		}
+		got := readFileString(t, recordFile)
+		if !strings.Contains(got, "SHELL="+customShell+"\n") {
+			t.Fatalf("expected SHELL=%s, got:\n%s", customShell, got)
+		}
+	})
+
+	t.Run("ignores herdr-core server start errors", func(t *testing.T) {
+		home := t.TempDir()
+		bin, _, _ := makeFakeBin(t, true)
+		if err := os.WriteFile(filepath.Join(bin, "herdr-core"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + bin,
+			"HERDR_SKILL_SRC=" + skillSrc,
+		}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-start.sh should not fail when herdr-core fails: %v\n%s", err, output)
 		}
 	})
 }
