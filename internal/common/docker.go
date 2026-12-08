@@ -1,6 +1,8 @@
 package common
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -54,6 +56,30 @@ func inspectContainersOnce() ([]DockerContainer, error) {
 		return nil, fmt.Errorf("invalid docker inspect output: %w", err)
 	}
 	return cs, nil
+}
+
+// InspectContainerName resolves the actual Docker container name for a container ID.
+func InspectContainerName(ctx context.Context, containerID string) (string, error) {
+	containerID = strings.TrimSpace(containerID)
+	if containerID == "" {
+		return "", fmt.Errorf("container ID is empty")
+	}
+	cmd := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", "{{.Name}}", containerID)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := RunHostCommand(cmd); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail != "" {
+			return "", fmt.Errorf("docker inspect %s: %s: %w", containerID, detail, err)
+		}
+		return "", fmt.Errorf("docker inspect %s: %w", containerID, err)
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(stdout.String()), "/")
+	if name == "" {
+		return "", fmt.Errorf("docker inspect %s: empty container name", containerID)
+	}
+	return name, nil
 }
 
 func matchContainer(path string, cs []DockerContainer) (DockerContainer, bool, int) {

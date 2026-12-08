@@ -84,6 +84,17 @@ func TestHerdrEnableDisableAndRefresh(t *testing.T) {
 	}
 }
 
+func TestHerdrEnableWithEmptyMachineNameDefaultsToContainerName(t *testing.T) {
+	project := newHerdrTestProject(t, `{}`)
+	if err := features.EnableHerdr(project, "", "my-devbox-ctr"); err != nil {
+		t.Fatal(err)
+	}
+	enabled, name, err := features.HerdrSettings(project)
+	if err != nil || !enabled || name != "" {
+		t.Fatalf("settings = (%v, %q, %v), want (true, \"\", nil)", enabled, name, err)
+	}
+}
+
 func TestHerdrRejectsManualFeatureConflict(t *testing.T) {
 	project := newHerdrTestProject(t, `{"features": {"./features/herdr": {}}}`)
 	if _, _, err := features.HerdrSettings(project); err == nil {

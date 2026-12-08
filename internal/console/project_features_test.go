@@ -104,20 +104,12 @@ func TestFinalizeProjectFeaturesRegistersHerdrMachine(t *testing.T) {
 	}
 	binDir := t.TempDir()
 	logFile := filepath.Join(binDir, "herdr.log")
-	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"$*\" >> \"" + logFile + "\"\n" +
-		"if [ \"$1\" = \"machine\" ] && [ \"$2\" = \"ls\" ]; then\n" +
-		"  printf '[]'\n" +
-		"fi\n"
-	if err := os.WriteFile(filepath.Join(binDir, "herdr-core"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeHerdrAndDocker(t, binDir, logFile, "/my-dev-ctr")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	config := []byte(`{"runArgs":["--name","my-dev-ctr"],"remoteUser":"${localEnv:DCH_TEST_USER}"}`)
-	upOutput := []byte("{\"outcome\":\"success\",\"remoteUser\":\"apie\",\"remoteWorkspaceFolder\":\"/workspaces/demo\"}\n")
+	upOutput := []byte("{\"outcome\":\"success\",\"containerId\":\"abc123def456\",\"remoteUser\":\"apie\",\"remoteWorkspaceFolder\":\"/workspaces/demo\"}\n")
 	var out strings.Builder
-	if err := finalizeProjectFeatures(project, config, upOutput, &out); err != nil {
+	if err := finalizeProjectFeatures(project, upOutput, &out); err != nil {
 		t.Fatal(err)
 	}
 	logData, err := os.ReadFile(logFile)
@@ -130,30 +122,90 @@ func TestFinalizeProjectFeaturesRegistersHerdrMachine(t *testing.T) {
 	}
 }
 
-func TestResolveHerdrWorkdirFallback(t *testing.T) {
+func TestFinalizeProjectFeaturesDefaultsMachineNameToInspectedContainerName(t *testing.T) {
 	project := newFeatureMenuProject(t)
-	if got := resolveHerdrWorkdir([]byte(`{"outcome":"success","remoteWorkspaceFolder":"/workspaces/from-up"}`), project); got != "/workspaces/from-up" {
-		t.Fatalf("from-up = %q", got)
+	if err := features.EnableHerdr(project.Path, "", ""); err != nil {
+		t.Fatal(err)
 	}
-	wantDefault := filepath.Join("/workspaces", filepath.Base(project.Path))
-	if got := resolveHerdrWorkdir(nil, project); got != wantDefault {
-		t.Fatalf("fallback = %q, want %q", got, wantDefault)
+	binDir := t.TempDir()
+	logFile := filepath.Join(binDir, "herdr.log")
+	writeFakeHerdrAndDocker(t, binDir, logFile, "/billing-api-dev")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	upOutput := []byte("{\"outcome\":\"success\",\"containerId\":\"abc123def456\",\"remoteUser\":\"vscode\",\"remoteWorkspaceFolder\":\"/workspaces/billing-api\"}\n")
+	var out strings.Builder
+	if err := finalizeProjectFeatures(project, upOutput, &out); err != nil {
+		t.Fatal(err)
+	}
+	logData, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "machine add --name billing-api-dev --install --via docker exec -i -u vscode -w /workspaces/billing-api billing-api-dev sh -c"
+	if !strings.Contains(string(logData), want) {
+		t.Fatalf("log = %q, want %q", string(logData), want)
 	}
 }
 
-func TestResolveHerdrUserFallbackOrder(t *testing.T) {
-	t.Setenv("DCH_TEST_USER", "devuser")
-	if got := resolveHerdrUser([]byte(`{"outcome":"success","remoteUser":"from-up"}`), []byte(`{"remoteUser":"from-cfg"}`)); got != "from-up" {
-		t.Fatalf("from-up = %q", got)
+func TestFinalizeProjectFeaturesRequiresContainerID(t *testing.T) {
+	project := newFeatureMenuProject(t)
+	if err := features.EnableHerdr(project.Path, "", ""); err != nil {
+		t.Fatal(err)
 	}
-	if got := resolveHerdrUser(nil, []byte(`{"remoteUser":"${localEnv:DCH_TEST_USER}"}`)); got != "devuser" {
-		t.Fatalf("from-remoteUser = %q", got)
+	var out strings.Builder
+	err := finalizeProjectFeatures(project, []byte(`{"outcome":"success"}`), &out)
+	if err == nil || !strings.Contains(err.Error(), "containerId") {
+		t.Fatalf("err = %v, want containerId error", err)
 	}
-	if got := resolveHerdrUser(nil, []byte(`{"containerUser":"node"}`)); got != "node" {
-		t.Fatalf("from-containerUser = %q", got)
+}
+
+func TestProjectFeaturesMenuDefaultHerdrMachineName(t *testing.T) {
+	projectDir := filepath.Join(t.TempDir(), "order-svc")
+	if err := os.MkdirAll(filepath.Join(projectDir, ".devcontainer"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if got := resolveHerdrUser(nil, []byte(`{}`)); got != "" {
-		t.Fatalf("empty = %q, want empty", got)
+	cfg := `{"runArgs":["--name","${localWorkspaceFolderBasename}-dev"]}`
+	if err := os.WriteFile(filepath.Join(projectDir, ".devcontainer", "devcontainer.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := Project{Name: "order-svc", Path: projectDir, Valid: true}
+
+	herdrNumber := len(features.SupportedCLIs()) + 2
+	// Press enter to accept the default (container name).
+	output, err := runFeatureMenu(t, project, fmt.Sprintf("%d\n\nq\n", herdrNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, name, err := features.HerdrSettings(project.Path)
+	if err != nil || !enabled || name != "" {
+		t.Fatalf("HerdrSettings = (%v, %q, %v), want (true, \"\", nil)", enabled, name, err)
+	}
+	if !strings.Contains(output, "Host machine name [container name]") {
+		t.Fatalf("missing default prompt placeholder: %s", output)
+	}
+	if !strings.Contains(output, "[x] Herdr (herdr-core)  (container name)") {
+		t.Fatalf("missing enabled status: %s", output)
+	}
+}
+
+func writeFakeHerdrAndDocker(t *testing.T, binDir, logFile, dockerName string) {
+	t.Helper()
+	herdrScript := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"" + logFile + "\"\n" +
+		"if [ \"$1\" = \"machine\" ] && [ \"$2\" = \"ls\" ]; then\n" +
+		"  printf '[]'\n" +
+		"fi\n"
+	if err := os.WriteFile(filepath.Join(binDir, "herdr-core"), []byte(herdrScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dockerScript := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"inspect\" ]; then\n" +
+		"  printf '%s\\n' \"" + dockerName + "\"\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"exit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "docker"), []byte(dockerScript), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
