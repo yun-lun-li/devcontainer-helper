@@ -42,5 +42,6 @@ resolve_shell() {
 
 if herdr_bin="$(resolve_herdr_bin)"; then
     herdr_shell="$(resolve_shell)"
+    "$herdr_bin" server stop </dev/null >/dev/null 2>&1 || true
     SHELL="$herdr_shell" "$herdr_bin" server start </dev/null >/dev/null 2>&1 || true
 fi
