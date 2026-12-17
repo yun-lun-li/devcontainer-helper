@@ -475,7 +475,7 @@ func TestHerdrPostStartScript(t *testing.T) {
 		}
 		recordFile := filepath.Join(t.TempDir(), "herdr-call.txt")
 		fakeHerdr := "#!/bin/sh\n" +
-			"printf 'ARGS=%s\\nSHELL=%s\\nAWS_CONTAINER_GET_CREDS_URI=%s\\n' \"$*\" \"${SHELL:-}\" \"${AWS_CONTAINER_GET_CREDS_URI:-}\" > \"$RECORD_FILE\"\n"
+			"printf 'ARGS=%s\\nSHELL=%s\\nAWS_CONTAINER_GET_CREDS_URI=%s\\n' \"$*\" \"${SHELL:-}\" \"${AWS_CONTAINER_GET_CREDS_URI:-}\" >> \"$RECORD_FILE\"\n"
 		herdrPath := filepath.Join(bin, "herdr-core")
 		if err := os.WriteFile(herdrPath, []byte(fakeHerdr), 0o755); err != nil {
 			t.Fatal(err)
@@ -483,7 +483,7 @@ func TestHerdrPostStartScript(t *testing.T) {
 		return bin, bashPath, recordFile
 	}
 
-	t.Run("starts server with container env and prefers bash when SHELL is unset", func(t *testing.T) {
+	t.Run("stops existing server then starts with container env and prefers bash when SHELL is unset", func(t *testing.T) {
 		home := t.TempDir()
 		bin, bashPath, recordFile := makeFakeBin(t, true)
 		cmd := exec.Command("/bin/sh", scriptPath)
@@ -501,7 +501,8 @@ func TestHerdrPostStartScript(t *testing.T) {
 			t.Fatalf("agents SKILL.md mismatch: %q", got)
 		}
 		got := readFileString(t, recordFile)
-		want := "ARGS=server start\nSHELL=" + bashPath + "\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8001\n"
+		want := "ARGS=server stop\nSHELL=\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8001\n" +
+			"ARGS=server start\nSHELL=" + bashPath + "\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8001\n"
 		if got != want {
 			t.Fatalf("herdr-core invocation mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 		}
@@ -522,7 +523,8 @@ func TestHerdrPostStartScript(t *testing.T) {
 			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
 		}
 		got := readFileString(t, recordFile)
-		want := "ARGS=server start\nSHELL=" + filepath.Join(bin, "sh") + "\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8002\n"
+		want := "ARGS=server stop\nSHELL=\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8002\n" +
+			"ARGS=server start\nSHELL=" + filepath.Join(bin, "sh") + "\nAWS_CONTAINER_GET_CREDS_URI=http://172.17.0.1:8002\n"
 		if got != want {
 			t.Fatalf("herdr-core invocation mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 		}
@@ -543,8 +545,8 @@ func TestHerdrPostStartScript(t *testing.T) {
 			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
 		}
 		got := readFileString(t, recordFile)
-		if !strings.Contains(got, "SHELL="+bashPath+"\n") {
-			t.Fatalf("expected SHELL=%s, got:\n%s", bashPath, got)
+		if !strings.Contains(got, "ARGS=server start\nSHELL="+bashPath+"\n") {
+			t.Fatalf("expected server start with SHELL=%s, got:\n%s", bashPath, got)
 		}
 	})
 
@@ -567,8 +569,34 @@ func TestHerdrPostStartScript(t *testing.T) {
 			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
 		}
 		got := readFileString(t, recordFile)
-		if !strings.Contains(got, "SHELL="+customShell+"\n") {
-			t.Fatalf("expected SHELL=%s, got:\n%s", customShell, got)
+		if !strings.Contains(got, "ARGS=server start\nSHELL="+customShell+"\n") {
+			t.Fatalf("expected server start with SHELL=%s, got:\n%s", customShell, got)
+		}
+	})
+
+	t.Run("continues to server start even when server stop fails", func(t *testing.T) {
+		home := t.TempDir()
+		bin, bashPath, recordFile := makeFakeBin(t, true)
+		fakeHerdr := "#!/bin/sh\n" +
+			"printf 'ARGS=%s\\nSHELL=%s\\n' \"$*\" \"${SHELL:-}\" >> \"$RECORD_FILE\"\n" +
+			"if [ \"$1\" = \"server\" ] && [ \"$2\" = \"stop\" ]; then exit 1; fi\n"
+		if err := os.WriteFile(filepath.Join(bin, "herdr-core"), []byte(fakeHerdr), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", scriptPath)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + bin,
+			"HERDR_SKILL_SRC=" + skillSrc,
+			"RECORD_FILE=" + recordFile,
+		}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-start.sh failed: %v\n%s", err, output)
+		}
+		got := readFileString(t, recordFile)
+		want := "ARGS=server stop\nSHELL=\nARGS=server start\nSHELL=" + bashPath + "\n"
+		if got != want {
+			t.Fatalf("herdr-core invocation mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 		}
 	})
 
